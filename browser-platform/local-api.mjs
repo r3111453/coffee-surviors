@@ -1,0 +1,151 @@
+// Browser-only account/document API; deliberately has no game rules.
+import {openLocalStore, RevisionConflict} from './local-store.mjs';
+const PROFILE = 'local-profile';
+const enc = new TextEncoder();
+const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+const bytes = value => Uint8Array.from(value.match(/../g), n => parseInt(n,16));
+const random = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const digest = async s => hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))));
+async function verifier(password,salt) {
+  const key = await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
+  return hex(new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(salt),iterations:210000,hash:'SHA-256'},key,256)));
+}
+class ApiError extends Error {
+  constructor(status, error, extra = {}) { super(error); this.status=status; this.body={error,...extra}; }
+}
+const fail=(status, error, extra)=>{throw new ApiError(status,error,extra)};
+const object = v => v !== null && typeof v==='object' && !Array.isArray(v);
+function validDoc(doc) {
+  if (!object(doc) || Object.keys(doc).length>300) fail(400,'bad',{field:'save.document'});
+  for(const [key,value] of Object.entries(doc)) {
+    if(!/^[\w.-]{1,160}$/.test(key)||typeof value!=='string'||value.length>4000000) fail(400,'bad',{field:'save.entry'});
+    try { JSON.parse(value); } catch { fail(400,'bad',{field:'save.json'}); }
+  }
+  return doc;
+}
+const canonical = x => Array.isArray(x) ? '['+x.map(canonical).join(',')+']' :
+  object(x) ? '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}' : JSON.stringify(x);
+function json(body,status=200) {
+  return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
+}
+const trade = () => ({px:1,trade:{uids:[],bound:[],cards:{},ores:{},kafra:0}});
+const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'declined',pending:[],...trade()});
+function credentials(b) {
+  if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
+}
+export async function createLocalApi({store, name}={}) {
+  store ??= await openLocalStore({name});
+  async function change(fn) {
+    for (let i=0;i<8;i++) {
+      const record = await store.read(PROFILE);
+      const outcome = await fn(record?.value);
+      if (!outcome.next) return outcome.reply;
+      try {
+        await store.write(PROFILE,record?.revision??0,outcome.next);
+        return outcome.reply;
+      } catch(e) { if (!(e instanceof RevisionConflict)) throw e; }
+    }
+    fail(409,'busy');
+  }
+  const authorized = async (profile,token) => {
+    if(!profile || !token || token.length>128 || profile.session!==await digest(token)) fail(401,'session');
+    return profile;
+  };
+  async function dispatch(method,action,b,token) {
+    if(action==='health'&&method==='GET') return {ok:true,database:'IndexedDB',mode:'local-api-preview',gameplay:false};
+    if(action==='lobbies'&&method==='GET') return {lobbies:[]};
+    if(action==='register'&&method==='POST'){
+      credentials(b); const doc=validDoc(b.doc??{});
+      if(Object.keys(doc).length) fail(501,'offlineUnsupported',{action:'register-import'});
+      const salt=random(16), pass=await verifier(b.password,salt), raw=random(32), session=await digest(raw);
+      return change(async old=>{
+        if(old) fail(409,'nameTaken');
+        const next={name:b.name,salt,pass,session,rev:0,doc,receipts:[]};
+        return {next,reply:{...profileReply(next),token:raw}};
+      });
+    }
+    if(action==='login'&&method==='POST'){
+      credentials(b);
+      const raw=random(32), session=await digest(raw);
+      return change(async old=>{
+        if(!old||old.name.toLowerCase()!==b.name.toLowerCase()||old.pass!==await verifier(b.password,old.salt)) fail(401,'credentials');
+        const next={...old,session};
+        return {next,reply:{...profileReply(next),token:raw}};
+      });
+    }
+    if(action==='save'&&method==='GET') return profileReply(await authorized((await store.read(PROFILE))?.value,token));
+    if(action==='save'&&method==='PUT'){
+      // No battle results, reset, rewards or other authoritative mutations are emulated.
+      if(b.run || b.rk || b.wipe || b.skillAck) fail(501,'offlineUnsupported',{action:'save-game-operation'});
+      if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid)) fail(400,'bad',{field:'save.writeId'});
+      const signature = await digest(canonical(b));
+      return change(async old=>{
+        await authorized(old,token);
+        const receipt=old.receipts.find(r=>r.id===b.wid);
+        if(receipt){
+          if(receipt.signature!==signature) fail(409,'intent');
+          return {reply:receipt.reply};
+        }
+        if(b.rev!==old.rev) fail(409,'conflict',{rev:old.rev,doc:old.doc});
+        let doc;
+        if(Object.hasOwn(b,'doc')) doc=validDoc(b.doc);
+        else {
+          if(!object(b.patch))fail(400,'bad',{field:'save.patch'});
+          doc=Object.fromEntries(Object.entries(old.doc));
+          for(const [k,v] of Object.entries(b.patch)){
+            if(!/^[\w.-]{1,160}$/.test(k)) fail(400,'bad',{field:'save.entry'});
+            if(v===null)delete doc[k];else Object.defineProperty(doc,k,{value:v,enumerable:true,writable:true,configurable:true});
+          }
+          validDoc(doc);
+        }
+        const rev=old.rev+1, reply={rev,...trade()};
+        // Empty/offline document API is intentionally not a game-state authority.
+        return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
+      });
+    }
+    if(action==='logout'&&method==='POST')return change(async old=>{
+      await authorized(old,token);return {next:{...old,session:null},reply:{ok:true}};
+    });
+    // A missing server feature MUST NOT fabricate success or fall back to a live server.
+    fail(501,'offlineUnsupported',{action});
+  }
+  return {
+    close:()=>store.close(),
+    async handle(request,action) {
+      try {
+        const method=request.method.toUpperCase();
+        let body={};
+        if(method!=='GET'){
+          try { body=await request.json(); }catch{fail(400,'bad',{field:'request.format'});}
+          if(!object(body))fail(400,'bad',{field:'request.format'});
+        }
+        return json(await dispatch(method,action,body,request.headers.get('x-session')));
+      } catch(e) {
+        if(e instanceof ApiError)return json(e.body,e.status);
+        return json({error:'localStorageFailure'},500);
+      }
+    }
+  };
+}
+export function installLocalFetch(api,{target=globalThis,base=target.location.href}={}) {
+  const original=target.fetch;
+  const page=new URL(base);
+  const directory=new URL('.',page).pathname;
+  const prefixes=[directory+'api/','/api/'];
+  const replacement=async(input,init)=>{
+    const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,page);
+    if(url.origin!==page.origin) return json({error:'offlineNetworkBlocked'},503);
+    if(url.origin===page.origin){
+      const prefix=prefixes.find(p=>url.pathname.startsWith(p)) ?? url.pathname.match(/^.*?\/api\//)?.[0];
+      if(prefix) {
+        const req=new Request(input instanceof Request?input:url,init);
+        return api.handle(req,url.pathname.slice(prefix.length));
+      }
+    }
+    const method=(init?.method ?? (input instanceof Request?input.method:'GET')).toUpperCase();
+    if(method!=='GET'&&method!=='HEAD')return json({error:'offlineNetworkBlocked'},503);
+    return original.call(target,input,init);
+  };
+  target.fetch=replacement;
+  return ()=>{if(target.fetch===replacement)target.fetch=original;};
+}

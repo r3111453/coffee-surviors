@@ -7,6 +7,8 @@ const root = path.resolve(__dirname, '..');
 const files = new Map([
   ['/tests/storage-browser.html', 'text/html; charset=utf-8'],
   ['/browser-platform/local-store.mjs', 'text/javascript; charset=utf-8'],
+  ['/browser-platform/local-api.mjs', 'text/javascript; charset=utf-8'],
+  ['/tests/local-api-browser.html', 'text/html; charset=utf-8'],
 ]);
 async function main() {
   const server = http.createServer((req, res) => {
@@ -23,11 +25,13 @@ async function main() {
   try {
     browser = await chromium.launch({headless:true});
     const page = await browser.newPage();
-    await page.goto('http://127.0.0.1:' + server.address().port + '/tests/storage-browser.html');
-    await page.waitForSelector('#result[data-status]', {timeout:20000});
-    const result = page.locator('#result');
-    console.log(await result.innerText());
-    if (await result.getAttribute('data-status') !== 'passed') throw new Error('Browser persistence test failed');
+    for (const test of ['storage-browser.html','local-api-browser.html']) {
+      await page.goto('http://127.0.0.1:' + server.address().port + '/tests/' + test);
+      await page.waitForSelector('#result[data-status]', {timeout:20000});
+      const result=page.locator('#result');
+      console.log(test + ': ' + await result.innerText());
+      if (await result.getAttribute('data-status') !== 'passed') throw new Error(test + ' failed');
+    }
   } finally {
     try { if (browser) await browser.close(); } finally { server.close(); }
   }

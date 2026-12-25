@@ -29,4 +29,12 @@ npx playwright install chromium
 node tests/run-storage-browser.cjs
 ```
 
-The test HTTP server serves exactly two infrastructure files; no game assets are served. It checks initial and later writes, revision conflicts, duplicate mutation IDs, invalid JSON, concurrent connections, reopening persistence, export/import and overwrite protection. The workflow runs on the browser-storage-foundation branch only; it doesn't publish a website.
+The test HTTP server serves only the explicitly allowlisted infrastructure files and test pages; no game assets are served. It checks initial and later writes, revision conflicts, duplicate mutation IDs, invalid JSON, concurrent connections, reopening persistence, export/import and overwrite protection. The workflow runs on the browser-storage-foundation branch only; it doesn't publish a website.
+
+## Local API development preview
+
+`local-api.mjs` adds the local HTTP boundary for health, a single local profile, login/logout, and opaque document read/write. It uses the existing browser storage module, PBKDF2 for the local password verifier, a per-profile revision and idempotent write receipts. The fetch adapter recognizes same-origin API paths (including project subpaths), blocks cross-origin fetches and non-API writes, and reports HTTP 501 for unimplemented operations. It is not a game-state authority; run settlement, character progression validation, loot, inventory and other game operations are not implemented.
+
+Run `python browser-platform/prepare-offline-entry.py` inside a full checkout to prepare the explicitly experimental `client/offline-api-preview.html` entry. The script uses the existing client HTML and module by reference, without modifying the regular client entry or packaging any game assets. The preview is not a playable game or production deployment. WebSocket lobby/run connections are disabled; missing game APIs stay unsupported. Use a throwaway local profile with a unique password.
+
+The CI workflow also runs the local API browser test. It serves only the test harnesses and general infrastructure modules. Local credentials and document data are browser-local, not equivalent to a server-side security boundary. No game-state data is included in the tests.

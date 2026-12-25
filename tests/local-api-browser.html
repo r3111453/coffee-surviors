@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Local API preview test</title>
+<pre id="result">Running…</pre>
+<script type="module">
+import {createLocalApi, installLocalFetch} from '../browser-platform/local-api.mjs';
+const result=document.querySelector('#result'), checks=[];
+function check(name,ok){if(!ok)throw new Error(name);checks.push(name);}
+const name='local-api-test-'+crypto.randomUUID();
+let api, restore;
+async function send(action, method='GET', body, token, prefix='/api/'){
+ const headers={'Content-Type':'application/json'};
+ if(token)headers['x-session']=token;
+ const response=await fetch(prefix+action,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+ return {status:response.status,body:await response.json()};
+}
+try{
+ api=await createLocalApi({name}); restore=installLocalFetch(api);
+ check('health is explicitly preview only',(await send('health')).body.gameplay===false);
+ check('unauthorized save',(await send('save')).status===401);
+ check('register import is not silently accepted',(await send('register','POST',{name:'sample',password:'test-only-password',doc:{options:'{}'}})).status===501);
+ const registered=await send('register','POST',{name:'sample',password:'test-only-password',doc:{}});
+ const token=registered.body.token;
+ check('local registration',registered.status===200&&registered.body.rev===0&&typeof token==='string');
+ check('duplicate profile rejected',(await send('register','POST',{name:'sample',password:'test-only-password'})).status===409);
+ check('invalid login rejected',(await send('login','POST',{name:'sample',password:'wrong-password'})).status===401);
+ const save={rev:0,wid:'request01',patch:{options:'{"volume":0.5}'}};
+ check('project subpath save',(await send('save','PUT',save,token,'/project/api/')).body.rev===1);
+ check('patch retained',(await send('save','GET',undefined,token)).body.doc.options==='{"volume":0.5}');
+ const next={rev:1,wid:'request02',patch:{options:null}};
+ check('patch deletion',(await send('save','PUT',next,token)).body.rev===2);
+ check('old write replay',(await send('save','PUT',save,token)).body.rev===1);
+ check('changed replay rejected',(await send('save','PUT',{...save,patch:{}},token)).status===409);
+ check('revision conflict',(await send('save','PUT',{...save,wid:'request03'},token)).body.rev===2);
+ check('game run is explicitly unsupported',(await send('run','POST',{},token)).status===501);
+ check('game save authority cannot be stubbed',(await send('save','PUT',{...next,rev:2,wid:'request04',run:'abc'},token)).status===501);
+ check('cross-origin requests blocked',(await fetch('https://example.invalid/api/login',{method:'POST',body:'{}'})).status===503);
+ check('unhandled write blocked',(await fetch('/server-write',{method:'POST'})).status===503);
+ restore();api.close();
+ api=await createLocalApi({name});restore=installLocalFetch(api);
+ const persisted=await send('save','GET',undefined,token);
+ check('storage across reopen',persisted.body.rev===2&&!Object.hasOwn(persisted.body.doc,'options'));
+ const login=await send('login','POST',{name:'SAMPLE',password:'test-only-password'});
+ check('login returns persistent profile and new session',login.body.rev===2&&login.body.token!==token);
+ check('old session invalidated',(await send('save','GET',undefined,token)).status===401);
+ check('logout',(await send('logout','POST',{},login.body.token)).status===200);
+ check('logged-out token rejected',(await send('save','GET',undefined,login.body.token)).status===401);
+ result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
+}catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
+finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
+</script></html>
