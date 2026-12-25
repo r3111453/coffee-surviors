@@ -3,6 +3,8 @@
 This does not copy or distribute game assets. Run in an existing checkout.
 """
 from pathlib import Path
+from html.parser import HTMLParser
+from urllib.parse import urlsplit, unquote
 import argparse
 import re
 import subprocess
@@ -18,7 +20,61 @@ if args.with_regular_runs and not args.with_native_worker:
 root = Path(__file__).resolve().parent.parent
 client = root / "client"
 html = (client / "index.html").read_text(encoding="utf-8")
-pattern = r'<script\s+type="module"\s+crossorigin\s+src="(\./build/main-[^"]+\.js)"></script>'
+class EntrypointDependencies(HTMLParser):
+    """Read entrypoint scripts and styles without loading their contents."""
+    def __init__(self):
+        super().__init__()
+        self.references = []
+        self.has_base = False
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "base" and "href" in attributes:
+            self.has_base = True
+        if tag == "script" and "src" in attributes:
+            self.references.append(attributes["src"])
+        if tag == "link":
+            rel = (attributes.get("rel") or "").lower().split()
+            if {"modulepreload", "stylesheet"}.intersection(rel):
+                self.references.append(attributes.get("href"))
+
+
+def verify_dependencies(entry_html, client_dir):
+    """Reject missing or non-project entry resources before generating output."""
+    dependencies = EntrypointDependencies()
+    dependencies.feed(entry_html)
+    dependencies.close()
+    if dependencies.has_base:
+        raise SystemExit("HTML base href is unsupported by the project-relative preview")
+    missing = []
+    invalid = []
+    root_dir = client_dir.resolve()
+    for reference in dict.fromkeys(dependencies.references):
+        if not reference:
+            invalid.append(repr(reference))
+            continue
+        url = urlsplit(reference)
+        local = unquote(url.path)
+        if (url.scheme or url.netloc or not local or local.startswith("/")
+                or chr(92) in local or chr(0) in local):
+            invalid.append(reference)
+            continue
+        candidate = (root_dir / local).resolve()
+        if not candidate.is_relative_to(root_dir):
+            invalid.append(reference)
+        elif not candidate.is_file():
+            missing.append(reference)
+    if invalid or missing:
+        messages = ["Offline entry dependency check failed; no new files written"]
+        if invalid:
+            messages.append("Not project-relative: " + ", ".join(invalid))
+        if missing:
+            messages.append("Missing files: " + ", ".join(missing))
+        raise SystemExit("\n".join(messages))
+    print(f"Verified {len(dependencies.references)} local script/style references")
+
+
+pattern = r'<script\s+type="module"\s+crossorigin\s+src="(\./build/main-[A-Za-z0-9_-]+\.js)"></script>'
 def replace(match):
     # Catch bootstrap AND client module loading failures, including failed imports.
     # The online entry remains untouched; the status is for the preview only.
@@ -55,6 +111,7 @@ def replace(match):
         '  document.body.replaceChildren(panel);\n'
         '}\n'
         '</script>')
+verify_dependencies(html, client)
 html, count = re.subn(pattern, replace, html)
 if count != 1:
     raise SystemExit("Expected exactly one original client module entry; no files written")

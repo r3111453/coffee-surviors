@@ -25,6 +25,8 @@ class OfflineEntryTest(unittest.TestCase):
         self.platform.mkdir()
         self.index = self.client / "index.html"
         self.index.write_text(ORIGINAL, encoding="utf-8")
+        (self.client / "build").mkdir()
+        (self.client / "build/main-fixture.js").write_text("export {};", encoding="utf-8")
         for name in (*UTILITIES, "prepare-offline-entry.py"):
             shutil.copyfile(ROOT / "browser-platform" / name, self.platform / name)
         # A stub records invocation without building or fetching any game content.
@@ -90,6 +92,47 @@ class OfflineEntryTest(unittest.TestCase):
         (self.platform / "backup-manager.mjs").unlink()
         self.assertNotEqual(self.prepare("--with-native-worker").returncode, 0)
         self.assert_not_generated()
+
+
+    def test_missing_client_module_rejected_before_worker_or_copy(self):
+        (self.client / "build/main-fixture.js").unlink()
+        result = self.prepare("--with-native-worker")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing files: ./build/main-fixture.js", result.stderr)
+        self.assert_not_generated()
+
+    def test_missing_stylesheet_and_preload_reported_together(self):
+        extra = '<link rel="stylesheet" href="./build/theme.css"><link rel="modulepreload" href="./build/chunk.js">'
+        self.index.write_text(ORIGINAL.replace("</head>", extra + "</head>"), encoding="utf-8")
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("./build/theme.css", result.stderr)
+        self.assertIn("./build/chunk.js", result.stderr)
+        self.assert_not_generated()
+
+    def test_present_stylesheet_and_preload_allow_generation(self):
+        (self.client / "build/theme.css").write_text("", encoding="utf-8")
+        (self.client / "build/chunk.js").write_text("export {};", encoding="utf-8")
+        extra = '<link rel="stylesheet" href="./build/theme.css?v=1"><link rel="modulepreload" href="./build/chunk.js">'
+        self.index.write_text(ORIGINAL.replace("</head>", extra + "</head>"), encoding="utf-8")
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified 3 local", result.stdout)
+
+    def test_external_and_root_relative_dependencies_rejected(self):
+        extra = '<script src="https://offline.invalid/test.js"></script><link rel="stylesheet" href="/theme.css">'
+        self.index.write_text(ORIGINAL.replace("</head>", extra + "</head>"), encoding="utf-8")
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Not project-relative", result.stderr)
+        self.assert_not_generated()
+
+    def test_parent_directory_and_base_href_rejected(self):
+        for extra in ('<script src="../outside.js"></script>', '<base href="/">'):
+            with self.subTest(extra=extra):
+                self.index.write_text(ORIGINAL.replace("</head>", extra + "</head>"), encoding="utf-8")
+                self.assertNotEqual(self.prepare().returncode, 0)
+                self.assert_not_generated()
 
 
 if __name__ == "__main__":
