@@ -74,3 +74,25 @@ rate configuration. It does not accept caller overrides or attempt to reproduce
 server-specific database admin changes. A failed refinement is a committed game
 outcome (as in the existing engine); rejected operations do not commit. On a
 concurrent storage conflict, a random refine operation is not automatically rerolled.
+
+## Portable local document backup
+
+The preview API supports these authenticated endpoints (with the existing local
+`x-session` header). They are independent of game rules and do not export the
+profile name, password verifier, session token or mutation receipts.
+
+- `GET /api/local-backup`: returns a JSON object with format
+  `browser-platform-local-save-v1`, source revision and opaque document.
+- `POST /api/local-backup`: accepts `{rev, wid, confirmReplace: true, backup}`.
+  Supply the current local revision, a unique write ID and the complete exported
+  backup object. The current revision must match; restoration increments it
+  rather than rolling it back. Repeated write IDs replay the committed receipt.
+- `GET /api/local-backup-previous`: returns the document from immediately before
+  the most recent successful restoration, or 404 if none exists.
+
+These endpoints are available under the project subpath through the existing
+local fetch adapter. Backups are unencrypted JSON. Keep them privately outside
+the browser; IndexedDB can be cleared. The previous snapshot is only one local
+recovery point and is not a substitute for external backups. The document shape
+is validated but its game-state semantics are not; this is not an import
+mechanism for unverified remote accounts. No new gameplay UI is provided.
