@@ -220,13 +220,15 @@ async function main(){
    assert.ok(stageId&&mobId,'existing registry must supply a settlement fixture');
    const lootChar=JSON.parse(fixtures[1]['characters.v1'])[0];
    const lootDoc={'characters.v1':JSON.stringify([lootChar]),'account.v1':JSON.stringify({inventory:[],cards:{},kafra:0,materials:{},unlocks:[]})};
-   // This explicit fixture uses no administrative overrides; it is not a
-   // production environment snapshot or server-side opening validator.
-   const context={stage:stageId,character_id:lootChar.id,request:{},extra_monsters:[],cap:{},dropRates:{},cardRates:{},equipmentRates:{},groupPool:false,rollSettlement:true};
+   // The fixture uses the generated checkout defaults and supported patches.
+   // It does not simulate server database settings or an opening validator.
+   const envText=fs.readFileSync(path.join(root,'client/offline-api/run-environment.mjs'),'utf8');
+   const env=JSON.parse(envText.replace(/^export default /,'').replace(/;\s*$/,''));
+   const context={stage:stageId,character_id:lootChar.id,request:{},extra_monsters:env.stageMonsters[stageId]??[],cap:{},dropRates:env.drops,cardRates:env.cardRates,equipmentRates:env.equipmentRates,groupPool:false,rollSettlement:true};
    const loot={op:'loot',key:'qa-settlement-01',kills:{[mobId]:1},dr:{[mobId]:[0,1]}};
    const nodeLoot=JSON.parse(run('node',['--import','data:text/javascript,'+encodeURIComponent('Math.random=()=>0.999999'),'scripts/native-ledger.mjs'],JSON.stringify({doc:lootDoc,body:loot,run:context})));
    assert.ok(nodeLoot.granted.cards.length>0,'existing fixture produces a card reward');
-   const settlement=await page.evaluate(async({lootDoc,loot,context})=>{
+   const settlement=await page.evaluate(async({lootDoc,loot,context,fixtureCardId})=>{
      const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
      const {createLocalApi}=await import('/browser-platform/local-api.mjs');
      const options={workerUrl:new URL('/qa-settlement-high.mjs',location.href)};
@@ -234,6 +236,8 @@ async function main(){
        try{await runNativeWorker(payload,options);return null;}catch(error){return error.message;}
      }
      const direct=await runNativeWorker({doc:lootDoc,body:loot,run:context},options);
+     const alteredSettings=await runNativeWorker({doc:lootDoc,body:loot,run:{...context,extra_monsters:['not-a-real-fixture-monster'],dropRates:{},equipmentRates:{},cardRates:{[fixtureCardId]:{rate:0,scope:'kill'}}}},options);
+     const injectedTalents=await rejected({doc:lootDoc,body:loot,run:context,talents:{}});
      const noSnapshot=await rejected({doc:lootDoc,body:loot});
      const groupSnapshot=await rejected({doc:lootDoc,body:loot,run:{...context,groupPool:true}});
      const invalidMob=await rejected({doc:lootDoc,body:{...loot,kills:{'not-a-real-fixture-monster':1},dr:{}},run:context});
@@ -264,9 +268,9 @@ async function main(){
        const again=await send('op','POST',loot,token);
        const altered=await send('op','POST',{...loot,dr:{}},token);
        const read=await send('save','GET',undefined,token);
-       return {direct,noSnapshot,groupSnapshot,invalidMob,opened,first,again,altered,read,engineCalls};
+       return {direct,alteredSettings,injectedTalents,noSnapshot,groupSnapshot,invalidMob,opened,first,again,altered,read,engineCalls};
      }finally{api.close();indexedDB.deleteDatabase(name);}
-   },{lootDoc,loot,context});
+   },{lootDoc,loot,context,fixtureCardId:rules.cardDrops[mobId]});
    const lootBag=doc=>{
      const a=JSON.parse(doc['account.v1']);
      return {cards:a.cards,materials:a.materials,kafra:a.kafra,inventory:a.inventory.map(x=>x.itemId).sort()};
@@ -274,6 +278,10 @@ async function main(){
    assert.deepEqual(settlement.direct.granted,nodeLoot.granted);
    assert.deepEqual(lootBag(settlement.direct.doc),lootBag(nodeLoot.doc));
    checks.push('existing solo settlement reward and account projection match Node');
+   assert.deepEqual(settlement.alteredSettings.granted,nodeLoot.granted);
+   assert.deepEqual(lootBag(settlement.alteredSettings.doc),lootBag(nodeLoot.doc));
+   assert.equal(settlement.injectedTalents,'invalidRunSnapshot');
+   checks.push('settlement configuration is sourced from repository snapshot, not caller overrides');
    assert.equal(settlement.noSnapshot,'invalidRunSnapshot');
    assert.equal(settlement.groupSnapshot,'invalidRunSnapshot');
    checks.push('settlement worker rejects missing context and group context');
