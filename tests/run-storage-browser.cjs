@@ -102,14 +102,15 @@ async function previewStartupTest(browser,origin){
       const remote=await fetch('https://offline.invalid/api/health');
       let redirectBlocked=false;
       try{await fetch('./redirect-fixture');}catch{redirectBlocked=true;}
+      const beaconDiscarded=typeof navigator.sendBeacon==='function'&&navigator.sendBeacon('https://offline.invalid/beacon','discard');
       let websocketBlocked=false;
       try{new WebSocket('wss://offline.invalid/socket');}catch(e){websocketBlocked=e.name==='NotSupportedError';}
       await fetch('./api/fixture-unsupported?private=fixture-secret');
       await fetch('./api/fixture-unsupported/fixture-secret');
-      return {register:reg.status,save:save.status,unsupported:unsupported.status,remote:remote.status,redirectBlocked,websocketBlocked,diagnostics:globalThis.offlinePreviewDiagnostics()};
+      return {register:reg.status,save:save.status,unsupported:unsupported.status,remote:remote.status,redirectBlocked,beaconDiscarded,websocketBlocked,diagnostics:globalThis.offlinePreviewDiagnostics()};
     });
     const {diagnostics,...outcome}=result;
-    assert.deepEqual(outcome,{register:200,save:200,unsupported:501,remote:503,redirectBlocked:true,websocketBlocked:true});
+    assert.deepEqual(outcome,{register:200,save:200,unsupported:501,remote:503,redirectBlocked:true,beaconDiscarded:true,websocketBlocked:true});
     assert.equal(diagnostics.events.find(e=>e.kind==='local-api'&&e.action==='fixture-unsupported').count,2);
     assert.equal(diagnostics.events.find(e=>e.action==='[other]').count,1);
     assert.ok(diagnostics.events.some(e=>e.kind==='external-fetch'));

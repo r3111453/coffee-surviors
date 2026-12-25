@@ -42,6 +42,11 @@ export async function enableOfflineApiPreview({nativeWorker=false,regularRuns=fa
   const diagnostics=createOfflineDiagnostics();
   installLocalFetch(api,{onDiagnostic:event=>diagnostics.record(event)});
   globalThis.offlinePreviewDiagnostics=()=>diagnostics.snapshot();
+  // Background beacons bypass fetch. Offline mode intentionally discards
+  // them rather than transmitting telemetry to the static host.
+  if(globalThis.navigator&&typeof navigator.sendBeacon==='function'){
+    Object.defineProperty(navigator,'sendBeacon',{configurable:true,value:()=>true});
+  }
   // The game must not attempt live lobby or run WebSockets in this mode.
   const Socket=globalThis.WebSocket;
   if(Socket) globalThis.WebSocket=class extends Socket {

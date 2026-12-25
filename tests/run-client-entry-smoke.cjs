@@ -124,6 +124,15 @@ async function main(){
        buttons:[...el.querySelectorAll('#npc-options button')].map(b=>b.innerText.trim().slice(0,80))
      }));
      report.startupNotices.push(notice);
+     // This is the original account-selection prompt. The disposable test
+     // account already exists, so follow the normal existing-account action.
+     if(notice.heading==='現在需要帳號'&&notice.buttons.includes('我已有帳號')&&
+       notice.buttons.includes('建立帳號')){
+       await modal.getByRole('button',{name:'我已有帳號',exact:true}).click({timeout:8000});
+       await modal.waitFor({state:'hidden',timeout:8000});
+       mark('existing account path selected through original prompt');
+       return;
+     }
      // The isolated test may acknowledge an ordinary one-button notice.
      // Do not accept unknown choices, legal consent, reload or recovery prompts.
      const simple=/^(ok|okay|close|accept|aceptar|cerrar|關閉|关闭|確定|确定|知道了|好|了解|好的|確認|确认|ok[.!]?)$/i;
@@ -157,7 +166,7 @@ async function main(){
      throw Error('existing entry did not finish module import');
    mark('original entry module imported');
    await acknowledgeStartupNotice();
-   await clickControl('[data-sp-tab="login"]');
+   if(!await page.locator('#sp-login').isVisible())await clickControl('[data-sp-tab="login"]');
    await page.locator('#sp-login [name=username]').fill('ui_smoke',{timeout:10000});
    await page.locator('#sp-login [name=password]').fill('test-only-password',{timeout:10000});
    await clickControl('#sp-login button[type=submit]');
