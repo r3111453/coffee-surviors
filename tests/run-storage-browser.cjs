@@ -88,7 +88,8 @@ async function backupManagerTest(browser,origin){
       store.close();
     });
     await page.locator('#restore').click();await waitStatus('版本已變更');checked('stale restore is rejected');
-    await page.locator('#refresh').click();await waitStatus('重新讀取');
+    await page.locator('#refresh').click();await waitStatus('已重新讀取存檔。');
+    assert.equal(await page.locator('#confirm').isChecked(),false);
     assert.equal(await page.locator('#restore').isDisabled(),true);checked('refresh resets confirmation');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.match(await page.locator('#revision').innerText(),/版本：3/);checked('restore succeeds after explicit refresh and confirmation');
