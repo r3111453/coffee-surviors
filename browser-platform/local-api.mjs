@@ -262,24 +262,35 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     }
   };
 }
-export function installLocalFetch(api,{target=globalThis,base=target.location.href}={}) {
+export function installLocalFetch(api,{target=globalThis,base=target.location.href,onDiagnostic}={}) {
   const original=target.fetch;
   const page=new URL(base);
   const directory=new URL('.',page).pathname;
   const prefixes=[directory+'api/','/api/'];
+  const note=event=>{try{onDiagnostic?.(event);}catch{/* Diagnostics must not affect requests. */}};
   const replacement=async(input,init)=>{
     const url=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,page);
-    if(url.origin!==page.origin) return json({error:'offlineNetworkBlocked'},503);
+    if(url.origin!==page.origin){
+      note({kind:'external-fetch',status:503});
+      return json({error:'offlineNetworkBlocked'},503);
+    }
     if(url.origin===page.origin){
       const prefix=prefixes.find(p=>url.pathname.startsWith(p)) ?? url.pathname.match(/^.*?\/api\//)?.[0];
       if(prefix) {
         const req=new Request(input instanceof Request?input:url,init);
-        return api.handle(req,url.pathname.slice(prefix.length));
+        const action=url.pathname.slice(prefix.length);
+        const response=await api.handle(req,action);
+        if(response.status>=500)note({kind:'local-api',method:req.method,action,status:response.status});
+        return response;
       }
     }
     const method=(init?.method ?? (input instanceof Request?input.method:'GET')).toUpperCase();
-    if(method!=='GET'&&method!=='HEAD')return json({error:'offlineNetworkBlocked'},503);
-    return original.call(target,input,init);
+    if(method!=='GET'&&method!=='HEAD'){
+      note({kind:'external-write',status:503});
+      return json({error:'offlineNetworkBlocked'},503);
+    }
+    // Never allow a seemingly local resource fetch to follow a remote redirect.
+    return original.call(target,input,{...init,redirect:'error'});
   };
   target.fetch=replacement;
   return ()=>{if(target.fetch===replacement)target.fetch=original;};

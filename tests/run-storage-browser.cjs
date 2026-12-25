@@ -39,6 +39,7 @@ async function main() {
   const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'offline-entry-'));
   const server = http.createServer((req, res) => {
     const relative=req.url.replace(/^\/coffee-surviors(?=\/)/,'');
+    if(relative==='/redirect-fixture'){res.writeHead(302,{Location:'https://offline.invalid/redirect-target'});res.end();return;}
     const type = files.get(relative);
     if (!type) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, {'Content-Type': type});
@@ -90,11 +91,22 @@ async function previewStartupTest(browser,origin){
       const save=await call('save','PUT',{rev:0,wid:'preview-save-01',doc:{synthetic:'123'}},token);
       const unsupported=await call('fixture-unsupported');
       const remote=await fetch('https://offline.invalid/api/health');
+      let redirectBlocked=false;
+      try{await fetch('./redirect-fixture');}catch{redirectBlocked=true;}
       let websocketBlocked=false;
       try{new WebSocket('wss://offline.invalid/socket');}catch(e){websocketBlocked=e.name==='NotSupportedError';}
-      return {register:reg.status,save:save.status,unsupported:unsupported.status,remote:remote.status,websocketBlocked};
+      await fetch('./api/fixture-unsupported?private=fixture-secret');
+      await fetch('./api/fixture-unsupported/fixture-secret');
+      return {register:reg.status,save:save.status,unsupported:unsupported.status,remote:remote.status,redirectBlocked,websocketBlocked,diagnostics:globalThis.offlinePreviewDiagnostics()};
     });
-    assert.deepEqual(result,{register:200,save:200,unsupported:501,remote:503,websocketBlocked:true});
+    const {diagnostics,...outcome}=result;
+    assert.deepEqual(outcome,{register:200,save:200,unsupported:501,remote:503,redirectBlocked:true,websocketBlocked:true});
+    assert.equal(diagnostics.events.find(e=>e.kind==='local-api'&&e.action==='fixture-unsupported').count,2);
+    assert.equal(diagnostics.events.find(e=>e.action==='[other]').count,1);
+    assert.ok(diagnostics.events.some(e=>e.kind==='external-fetch'));
+    assert.ok(diagnostics.events.some(e=>e.kind==='websocket'));
+    assert.ok(!JSON.stringify(diagnostics).includes('fixture-secret'));
+    checks.push('startup diagnostics count unsupported requests without saving query strings or nested paths');
     checks.push('register and save through the actual installed local fetch; no remote fetch or socket');
     // A broken client module must not silently remove existing storage.
     await page.route('**/build/main-fixture.js',route=>route.abort());
