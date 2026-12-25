@@ -39,6 +39,27 @@ class StageTest(unittest.TestCase):
             self.assertIn(stage.ROBOTS, file.read_text())
         self.assertEqual((self.output / "assets/fixture.json").read_text(), "{}")
 
+    def test_offline_module_uses_canonical_url_without_changing_checkout(self):
+        original = self.client / "build/main-fixture.js"
+        standalone = self.client / "build/main-fixture-offline.js"
+        original.write_text('export const transport="online";')
+        standalone.write_text('export const transport="offline";')
+        preview = self.client / "offline-api-preview.html"
+        preview.write_text('<html><head></head><body><script type="module">await import("./offline-api/offline-bootstrap.mjs");await import("./build/main-fixture-offline.js")</script></body></html>')
+        self.run_stage()
+        self.assertEqual(original.read_text(), 'export const transport="online";')
+        self.assertEqual(standalone.read_text(), 'export const transport="offline";')
+        self.assertEqual((self.output / "build/main-fixture.js").read_text(), standalone.read_text())
+        self.assertFalse((self.output / "build/main-fixture-offline.js").exists())
+        self.assertIn('await import("./build/main-fixture.js")', (self.output / "offline-api-preview.html").read_text())
+
+    def test_missing_offline_module_fails_closed(self):
+        preview = self.client / "offline-api-preview.html"
+        preview.write_text('<html><head></head><body><script type="module">await import("./offline-api/offline-bootstrap.mjs");await import("./build/main-fixture-offline.js")</script></body></html>')
+        with self.assertRaises(SystemExit):
+            self.run_stage()
+        self.assertFalse(self.output.exists())
+
     def test_lfs_pointer_fails_closed_and_cleans_output(self):
         (self.client / "assets/fixture.json").write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123")
         with self.assertRaises(SystemExit):

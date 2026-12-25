@@ -45,6 +45,32 @@ def copy_checked(source, target, root):
         raise SystemExit("Missing staged source: " + str(source))
 
 
+def unify_offline_module(output):
+    """Use one canonical entry URL in the deployed tree.
+
+    Other original chunks can dynamically import the original entry by name.
+    Publishing both names can execute the main module twice, duplicating its
+    renderer extensions and startup hooks. Replace only the staged source.
+    """
+    preview = output / "offline-api-preview.html"
+    html = preview.read_text(encoding="utf-8")
+    matches = re.findall(r'await import\("\./build/(main-[A-Za-z0-9_-]+)-offline\.js"\)', html)
+    if not matches:
+        return
+    if len(matches) != 1:
+        raise SystemExit("Ambiguous generated offline client entry")
+    stem = matches[0]
+    original = output / "build" / (stem + ".js")
+    standalone = output / "build" / (stem + "-offline.js")
+    if not original.is_file() or not standalone.is_file():
+        raise SystemExit("Missing generated offline client transport")
+    standalone.replace(original)
+    html = html.replace(f'await import("./build/{stem}-offline.js")',
+                        f'await import("./build/{stem}.js")', 1)
+    preview.write_text(html, encoding="utf-8")
+    print("Staged one canonical client module; checkout unchanged")
+
+
 def stage(client, output, root_helper):
     client = client.resolve()
     output = output.resolve()
@@ -57,6 +83,7 @@ def stage(client, output, root_helper):
     try:
         for name in (*DIRS, *FILES):
             copy_checked(client / name, output / name, client)
+        unify_offline_module(output)
         subprocess.run([sys.executable, str(root_helper), str(output)], check=True)
     except BaseException:
         shutil.rmtree(output, ignore_errors=True)

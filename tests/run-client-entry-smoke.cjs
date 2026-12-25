@@ -50,7 +50,7 @@ async function main(){
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  let browser;
- const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],blockedTransport:[],startupNotices:[],clickObstructions:[],errors:[],consoleErrors:[],uiState:null,diagnostics:null};
+ const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],blockedTransport:[],startupNotices:[],clickObstructions:[],errors:[],consoleErrors:[],httpErrors:[],uiState:null,diagnostics:null};
  let page;
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
@@ -145,11 +145,20 @@ async function main(){
        throw Error('Unresolved startup notice; review diagnostic heading and buttons');
      }
    }
+   page.on('response',response=>{
+     if(response.status()<400||report.httpErrors.length>=12)return;
+     const url=new URL(response.url());
+     if(url.origin===origin&&/^\/[A-Za-z0-9_./-]{1,180}$/.test(url.pathname))
+       report.httpErrors.push({status:response.status(),path:url.pathname});
+   });
    page.on('console',message=>{
      if(message.type()!=='error'||report.consoleErrors.length>=8)return;
      // Only error text from this disposable, synthetic browser session; no
      // console arguments, request headers, or request bodies are collected.
-     report.consoleErrors.push(message.text().replace(/https?:\/\/[^\s]+/g,'[url]').slice(0,180));
+     const location=message.location();
+     let source=null;
+     try{const url=new URL(location.url);if(url.origin===origin&&/^\/[A-Za-z0-9_./-]{1,180}$/.test(url.pathname))source={path:url.pathname,line:location.lineNumber};}catch{}
+     report.consoleErrors.push({message:message.text().replace(/https?:\/\/[^\s]+/g,'[url]').slice(0,240),source});
    });
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
