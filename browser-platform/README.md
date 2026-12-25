@@ -111,3 +111,26 @@ and review the current version before confirming again. The page is a separate
 utility, not a playable game or a deployed GitHub Pages site. The regression
 runner serves it at a simulated repository subpath and exercises actual browser
 downloads and file input with synthetic data.
+
+## Opt-in run lifecycle journal
+
+The original backend's `standalone.py` separates opening a run (lines 414–461),
+settlement (489–506), and result validation (579–593); it also records the
+settlement receipt. Its existing native engine handles rule-specific computations.
+A browser database must preserve this lifecycle separately from the save document.
+
+`createLocalApi({runLifecycle})` accepts an optional pair of host callbacks:
+`open({doc,request,id}) -> {context,reply,doc?}` and
+`settle({doc,request,id,context}) -> {doc,reply}`. The API generates the run ID,
+records the opening request fingerprint and context, and atomically commits the
+settled document and completion receipt. Both callbacks must be side-effect-free
+outside the returned document. A repeat of an identical request returns a
+receipt instead of invoking the callback again; conflicting requests are
+rejected. A storage conflict does not automatically re-execute a callback.
+Restoration cancels pending runs, and completed run keys remain non-reusable.
+This interface is only a transaction journal; the current development entry
+does not supply these callbacks. It intentionally does not grant loot, simulate
+combat, validate any game-specific run parameters, or expose game rules.
+The tests inject synthetic callbacks and use actual IndexedDB, with no game
+assets or game data. Original combat integration still requires the existing
+server-specific configuration, validation, and settlement interfaces.
