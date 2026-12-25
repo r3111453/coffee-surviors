@@ -38,3 +38,19 @@ The test HTTP server serves only the explicitly allowlisted infrastructure files
 Run `python browser-platform/prepare-offline-entry.py` inside a full checkout to prepare the explicitly experimental `client/offline-api-preview.html` entry. The script uses the existing client HTML and module by reference, without modifying the regular client entry or packaging any game assets. The preview is not a playable game or production deployment. WebSocket lobby/run connections are disabled; missing game APIs stay unsupported. Use a throwaway local profile with a unique password.
 
 The CI workflow also runs the local API browser test. It serves only the test harnesses and general infrastructure modules. Local credentials and document data are browser-local, not equivalent to a server-side security boundary. No game-state data is included in the tests.
+
+## Existing native engine worker experiment
+
+The original backend uses `scripts/native-ledger.mjs` to invoke the generated
+`native-engine.mjs` in a Node subprocess. This experiment adapts the host and
+module paths to run in a fresh browser Worker instead. It reuses the existing
+engine without implementing or changing game rules.
+
+Run `python scripts/prepare-client.py`, then
+`python browser-platform/prepare-worker-engine.py` in an existing checkout.
+Generated files remain under `client/offline-api/` and should not be committed.
+The experiment blocks Worker fetch requests and accepts only the existing
+migration and validation operations. It is not hooked into the local game API
+and does not implement or simulate gameplay. The separate CI workflow runs the
+original project's synthetic migration fixture through both original Node and
+Chromium Worker hosts and compares results. No media is served or packaged.

@@ -1,0 +1,29 @@
+name: Existing native engine worker parity
+on:
+  push:
+    branches: [browser-storage-foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          sparse-checkout: |
+            browser-platform
+            tests
+            scripts
+            reference
+            client/build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: python scripts/prepare-client.py
+      - run: python browser-platform/prepare-worker-engine.py
+      - run: node tests/run-native-worker.cjs

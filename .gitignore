@@ -7,3 +7,7 @@ __pycache__/
 .godot/
 native-engine.mjs
 release/
+
+# Generated local API development files
+/client/offline-api/
+/client/offline-api-preview.html
