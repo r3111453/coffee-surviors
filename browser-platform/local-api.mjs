@@ -1,6 +1,8 @@
 // Browser-only account/document API; deliberately has no game rules.
 import {openLocalStore, RevisionConflict} from './local-store.mjs';
 const PROFILE = 'local-profile';
+const BACKUP_FORMAT = 'browser-platform-local-save-v1';
+const backup = (rev,doc) => ({format:BACKUP_FORMAT,sourceRev:rev,doc});
 const enc = new TextEncoder();
 const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
 const bytes = value => Uint8Array.from(value.match(/../g), n => parseInt(n,16));
@@ -116,6 +118,39 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const rev=old.rev+1, reply={rev,...trade()};
         // Empty/offline document API is intentionally not a game-state authority.
         return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
+      });
+    }
+    // Portable document backups do not contain profile credentials, session or receipts.
+    if((action==='local-backup'||action==='local-backup-previous')&&method==='GET'){
+      const old=await authorized((await store.read(PROFILE))?.value,token);
+      if(action==='local-backup-previous'){
+        if(!old.restoreBackup)fail(404,'noBackup');
+        return old.restoreBackup;
+      }
+      return backup(old.rev,old.doc);
+    }
+    if(action==='local-backup'&&method==='POST'){
+      if(b.confirmReplace!==true)fail(400,'confirmationRequired');
+      if(!Number.isSafeInteger(b.rev)||b.rev<0)fail(400,'bad',{field:'save.revision'});
+      if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
+      const snapshot=b.backup;
+      if(!object(snapshot)||snapshot.format!==BACKUP_FORMAT||!Number.isSafeInteger(snapshot.sourceRev)||snapshot.sourceRev<0)
+        fail(400,'bad',{field:'backup.format'});
+      if(Object.keys(snapshot).some(k=>!['format','sourceRev','doc'].includes(k)))fail(400,'bad',{field:'backup.fields'});
+      const doc=validDoc(snapshot.doc);
+      const signature=await digest('backup-restore:'+canonical(b));
+      return change(async old=>{
+        await authorized(old,token);
+        const receipt=old.receipts.find(r=>r.id===b.wid);
+        if(receipt){
+          if(receipt.signature!==signature)fail(409,'intent');
+          return {reply:receipt.reply};
+        }
+        if(b.rev!==old.rev)fail(409,'conflict',{rev:old.rev,doc:old.doc});
+        // Do not roll back account/session or revision, even when restoring an old document.
+        const rev=old.rev+1,reply={rev,...trade()};
+        return {next:{...old,doc,rev,restoreBackup:backup(old.rev,old.doc),
+          receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
       });
     }
     // Opt-in adapter for a limited set of existing native operations.
