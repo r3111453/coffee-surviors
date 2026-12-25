@@ -57,3 +57,14 @@ document and revision before migration, and advances the revision only when the
 existing engine changes the document. This does not implement or simulate gameplay. The separate CI workflow runs the
 original project's synthetic migration fixture through both original Node and
 Chromium Worker hosts and compares results. No media is served or packaged.
+
+## Deterministic native inventory transaction preview
+
+The optional native-worker entry now routes the existing engine's material purchase,
+sale, and discard operations through local storage. The adapter implements no prices,
+items or gameplay rules; it calls the original native transaction function and
+commits the returned document with an atomic revision and write receipt. Repeated
+write IDs return the original receipt, conflicting IDs are rejected, and failures
+do not change the save. All other operation types remain unsupported. This is not
+a complete game-state authority: ordinary preview document writes are still generic,
+and combat, environment-specific refining, and multiplayer remain unimplemented.

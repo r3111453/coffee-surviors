@@ -33,7 +33,8 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation}={}) {
+  if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
   store ??= await openLocalStore({name});
   async function change(fn) {
@@ -115,6 +116,34 @@ export async function createLocalApi({store, name, migrateDocument}={}) {
         const rev=old.rev+1, reply={rev,...trade()};
         // Empty/offline document API is intentionally not a game-state authority.
         return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
+      });
+    }
+    // Opt-in adapter for existing deterministic native operations only.
+    if(action==='op'&&method==='POST'&&nativeOperation){
+      const allowed=new Set(['buy','sell','discard']);
+      if(!allowed.has(b.op))fail(501,'offlineUnsupported',{action:'op/'+String(b.op)});
+      if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
+      const signature=await digest('native-op:'+canonical(b));
+      return change(async old=>{
+        await authorized(old,token);
+        const receipt=old.receipts.find(r=>r.id===b.wid);
+        if(receipt){
+          if(receipt.signature!==signature)fail(409,'intent');
+          return {reply:receipt.reply};
+        }
+        let outcome;
+        try{outcome=await nativeOperation(structuredClone(old.doc),structuredClone(b));}
+        catch(error){
+          if(['bad','missing'].includes(error?.message))fail(400,error.message);
+          if(error?.message==='unsupported')fail(501,'offlineUnsupported',{action:'op/'+b.op});
+          fail(502,'nativeOperationFailed');
+        }
+        if(!object(outcome)||!object(outcome.doc))fail(502,'nativeOperationInvalid');
+        const doc=validDoc(outcome.doc);
+        const next={...old,doc,rev:old.rev+1};
+        const {doc:ignored,...extra}=outcome;
+        const reply={...extra,...profileReply(next)};
+        return {next:{...next,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
       });
     }
     if(action==='logout'&&method==='POST')return change(async old=>{
