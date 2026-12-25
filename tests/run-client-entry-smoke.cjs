@@ -50,7 +50,7 @@ async function main(){
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  let browser;
- const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],clickObstructions:[],errors:[],diagnostics:null};
+ const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],blockedTransport:[],startupNotices:[],clickObstructions:[],errors:[],diagnostics:null};
  let page;
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
@@ -59,10 +59,17 @@ async function main(){
    const origin='http://127.0.0.1:'+server.address().port;
    await context.route('**/*',route=>{
      const request=route.request(),url=new URL(request.url());
+     // Blob resources originate in the browser, not an external service.
+     if(full&&url.protocol==='blob:'&&url.origin===origin)return route.continue();
      const rel=url.pathname.startsWith(prefix)?decodeURIComponent(url.pathname.slice(prefix.length)):'';
      if(url.origin===origin&&(rel==='qa-seed.html'||(full?safeFile(rel||'index.html'):allowed(rel)))&&
        (full||!['image','media','font'].includes(request.resourceType())))return route.continue();
      const key=url.origin===origin?request.resourceType():'external';
+     if(report.blockedTransport.length<12){
+       const item={protocol:url.protocol,kind:request.resourceType(),local:url.origin===origin};
+       if(item.local&&/^\/[A-Za-z0-9_./-]{0,160}$/.test(url.pathname))item.path=url.pathname;
+       report.blockedTransport.push(item);
+     }
      report.blocked[key]=(report.blocked[key]??0)+1;
      // Record only plain local resource path names, not queries, domains,
      // request bodies, or arbitrary user data. Bound the diagnostic output.
@@ -108,6 +115,27 @@ async function main(){
        console.log('DIAGNOSTIC DOM click only: '+selector);
      }
    }
+   async function acknowledgeStartupNotice(){
+     const modal=page.locator('#npc-dialog:not(.hidden)');
+     if(!await modal.isVisible())return;
+     const notice=await modal.evaluate(el=>({
+       heading:el.querySelector('#npc-name')?.textContent?.trim().slice(0,100)??'',
+       message:el.querySelector('#npc-text')?.innerText?.trim().slice(0,320)??'',
+       buttons:[...el.querySelectorAll('#npc-options button')].map(b=>b.innerText.trim().slice(0,80))
+     }));
+     report.startupNotices.push(notice);
+     // The isolated test may acknowledge an ordinary one-button notice.
+     // Do not accept unknown choices, legal consent, reload or recovery prompts.
+     const simple=/^(ok|okay|close|accept|aceptar|cerrar|關閉|关闭|確定|确定|知道了|好|了解|好的|確認|确认|ok[.!]?)$/i;
+     if(notice.buttons.length===1&&simple.test(notice.buttons[0])&&
+       !/privacy|terms|consent|legal|privacidad|términos|aviso legal|隱私|隐私|條款|条款|授權|授权/i.test(notice.heading+' '+notice.message)){
+       await modal.locator('#npc-options button').click({timeout:8000});
+       await modal.waitFor({state:'hidden',timeout:8000});
+       mark('existing startup notice acknowledged using its normal control');
+     }else if(full){
+       throw Error('Unresolved startup notice; review diagnostic heading and buttons');
+     }
+   }
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
@@ -128,6 +156,7 @@ async function main(){
    if(await page.locator('html').getAttribute('data-offline-startup')!=='module-loaded')
      throw Error('existing entry did not finish module import');
    mark('original entry module imported');
+   await acknowledgeStartupNotice();
    await clickControl('[data-sp-tab="login"]');
    await page.locator('#sp-login [name=username]').fill('ui_smoke',{timeout:10000});
    await page.locator('#sp-login [name=password]').fill('test-only-password',{timeout:10000});
@@ -140,6 +169,7 @@ async function main(){
      finally{store.close();}
    },initialSession,{timeout:35000,polling:500});
    mark('original login controls authenticated through local API');
+   await acknowledgeStartupNotice();
    await clickControl('#sp-play');
    await page.locator('#charselect').waitFor({state:'visible',timeout:20000});
    mark(full?'original character selection visible in staged Pages build':'original character selection visible without serving media');
