@@ -40,6 +40,10 @@ jobs:
       - name: Require original UI login, character creation and ordinary stage entry
         timeout-minutes: 6
         run: node tests/run-client-entry-smoke.cjs --pages "$RUNNER_TEMP/pages-site"
+      - name: Apply temporary password gate to published preview
+        run: python3 browser-platform/apply-pages-password-lock.py "$RUNNER_TEMP/pages-site"
+      - name: Test password gate in isolated browser
+        run: node tests/run-pages-password-lock.cjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/pages-site
