@@ -43,6 +43,29 @@ try{
  check('old session invalidated',(await send('save','GET',undefined,token)).status===401);
  check('logout',(await send('logout','POST',{},login.body.token)).status===200);
  check('logged-out token rejected',(await send('save','GET',undefined,login.body.token)).status===401);
+ // Use a synthetic adapter and a real IndexedDB conflict; no game data required.
+ restore();api.close();
+ let calls=0, release, entered;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{entered=resolve;});
+ api=await createLocalApi({name,nativeOperation:async doc=>{
+   calls++;entered();await gate;
+   return {doc:{...doc,synthetic:'true'}};
+ }});
+ restore=installLocalFetch(api);
+ const loggedIn=await send('login','POST',{name:'sample',password:'test-only-password'});
+ const localToken=loggedIn.body.token;
+ const pending=send('op','POST',{op:'refine',wid:'conflict-test-01'},localToken);
+ await started;
+ let concurrent;
+ try{
+   concurrent=await send('save','PUT',{rev:2,wid:'conflict-test-02',patch:{concurrent:'true'}},localToken);
+ }finally{release();}
+ const rejected=await pending;
+ check('concurrent save succeeds',concurrent.status===200&&concurrent.body.rev===3);
+ check('random native operation never automatically retries',rejected.status===409&&calls===1);
+ const latest=await send('save','GET',undefined,localToken);
+ check('rejected operation leaves concurrent document intact',latest.body.rev===3&&latest.body.doc.concurrent==='true'&&!Object.hasOwn(latest.body.doc,'synthetic'));
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
 finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
