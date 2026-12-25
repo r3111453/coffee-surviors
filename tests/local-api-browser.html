@@ -66,6 +66,33 @@ try{
  check('random native operation never automatically retries',rejected.status===409&&calls===1);
  const latest=await send('save','GET',undefined,localToken);
  check('rejected operation leaves concurrent document intact',latest.body.rev===3&&latest.body.doc.concurrent==='true'&&!Object.hasOwn(latest.body.doc,'synthetic'));
+ // Portable backups are opaque local documents, not account/session exports.
+ check('backup requires authentication',(await send('local-backup')).status===401);
+ check('no restore snapshot before first import',(await send('local-backup-previous','GET',undefined,localToken)).status===404);
+ const exported=await send('local-backup','GET',undefined,localToken);
+ check('portable backup contains only format source revision and document',exported.status===200&&Object.keys(exported.body).sort().join(',')==='doc,format,sourceRev'&&exported.body.sourceRev===3&&exported.body.doc.concurrent==='true');
+ const changed=await send('save','PUT',{rev:3,wid:'backup-change-01',patch:{concurrent:'false',newField:'123'}},localToken);
+ check('document changed before restore',changed.body.rev===4);
+ const importRequest={rev:4,wid:'backup-restore-01',confirmReplace:true,backup:exported.body};
+ check('restore requires explicit confirmation',(await send('local-backup','POST',{...importRequest,confirmReplace:false},localToken)).status===400);
+ check('restore rejects incompatible format',(await send('local-backup','POST',{...importRequest,backup:{...exported.body,format:'wrong'}},localToken)).status===400);
+ check('restore rejects malformed document',(await send('local-backup','POST',{...importRequest,backup:{...exported.body,doc:{bad:'not-json'}}},localToken)).status===400);
+ check('restore rejects extra credential fields',(await send('local-backup','POST',{...importRequest,backup:{...exported.body,session:'synthetic'}},localToken)).status===400);
+ check('restore rejects stale revision',(await send('local-backup','POST',{...importRequest,rev:3},localToken)).status===409);
+ const restored=await send('local-backup','POST',importRequest,localToken);
+ check('restore advances current revision',restored.status===200&&restored.body.rev===5);
+ const after=await send('save','GET',undefined,localToken);
+ check('restored document matches exported content',after.body.rev===5&&JSON.stringify(after.body.doc)===JSON.stringify(exported.body.doc));
+ const previous=await send('local-backup-previous','GET',undefined,localToken);
+ check('previous document automatically backed up',previous.body.sourceRev===4&&previous.body.doc.concurrent==='false'&&previous.body.doc.newField==='123');
+ const replayed=await send('local-backup','POST',importRequest,localToken);
+ check('restore replay returns original receipt',replayed.status===200&&replayed.body.rev===5);
+ check('changed restore write ID rejected',(await send('local-backup','POST',{...importRequest,backup:previous.body},localToken)).status===409);
+ restore();api.close();
+ api=await createLocalApi({name});restore=installLocalFetch(api);
+ const reopened=await send('local-backup','GET',undefined,localToken);
+ check('restored document survives reopen and session stays valid',reopened.status===200&&reopened.body.sourceRev===5&&JSON.stringify(reopened.body.doc)===JSON.stringify(exported.body.doc));
+ check('previous snapshot survives reopen',(await send('local-backup-previous','GET',undefined,localToken)).body.sourceRev===4);
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
 finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
