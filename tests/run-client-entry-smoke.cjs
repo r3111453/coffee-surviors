@@ -50,7 +50,7 @@ async function main(){
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  let browser;
- const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],blockedTransport:[],startupNotices:[],clickObstructions:[],errors:[],diagnostics:null};
+ const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],blockedTransport:[],startupNotices:[],clickObstructions:[],errors:[],consoleErrors:[],uiState:null,diagnostics:null};
  let page;
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
@@ -145,6 +145,12 @@ async function main(){
        throw Error('Unresolved startup notice; review diagnostic heading and buttons');
      }
    }
+   page.on('console',message=>{
+     if(message.type()!=='error'||report.consoleErrors.length>=8)return;
+     // Only error text from this disposable, synthetic browser session; no
+     // console arguments, request headers, or request bodies are collected.
+     report.consoleErrors.push(message.text().replace(/https?:\/\/[^\s]+/g,'[url]').slice(0,180));
+   });
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
@@ -179,8 +185,17 @@ async function main(){
    },initialSession,{timeout:35000,polling:500});
    mark('original login controls authenticated through local API');
    await acknowledgeStartupNotice();
-   await clickControl('#sp-play');
-   await page.locator('#charselect').waitFor({state:'visible',timeout:20000});
+   if(!await page.locator('#charselect').isVisible()){
+     // Login can automatically invoke the splash's ready action. Don't click
+     // its loading or retry state, and don't click after the splash is gone.
+     await page.waitForFunction(()=>document.querySelector('#charselect:not(.hidden)')||
+       document.querySelector('#sp-play.ready:not(:disabled)'),null,{timeout:40000});
+     if(!await page.locator('#charselect').isVisible()&&await page.locator('#sp-play').isVisible()){
+       await clickControl('#sp-play.ready');
+       mark('original ready play button clicked');
+     }
+   }
+   await page.locator('#charselect').waitFor({state:'visible',timeout:40000});
    mark(full?'original character selection visible in staged Pages build':'original character selection visible without serving media');
    await clickControl('#btn-create');
    await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
@@ -223,7 +238,14 @@ async function main(){
    report.blocker=String(error.message).split('\n')[0].slice(0,200);
    process.exitCode=1;
  }finally{
-   if(page)try{report.diagnostics=await page.evaluate(()=>globalThis.offlinePreviewDiagnostics?.()??null);}catch{}
+   if(page)try{
+     report.diagnostics=await page.evaluate(()=>globalThis.offlinePreviewDiagnostics?.()??null);
+     report.uiState=await page.evaluate(()=>Object.fromEntries(['splash','sp-play','sp-login','charselect','npc-dialog','loading'].map(id=>{
+       const node=document.getElementById(id);
+       return [id,node?{hidden:node.classList.contains('hidden'),classes:[...node.classList].slice(0,8),
+       disabled:node.matches(':disabled'),...(['sp-play','loading','npc-dialog'].includes(id)?{label:(id==='npc-dialog'?node.querySelector('#npc-name')?.textContent:node.innerText)?.trim().slice(0,120)}:{})}:null];
+     })));
+   }catch{}
    console.log(JSON.stringify(report,null,2));
    try{if(browser)await browser.close();}finally{server.close();}
  }

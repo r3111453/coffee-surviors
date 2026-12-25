@@ -80,6 +80,15 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     if((action==='visit'||action==='crash')&&method==='POST')return {ok:true};
     // A local profile needs no live presence service. Verify the session, but
     // do not pretend to process administrator-issued skill reset acknowledgments.
+    // The original UI announces entry, heartbeat and departure before opening
+    // character selection. A standalone session needs no online admission queue.
+    if(action==='enter'&&method==='POST'){
+      await authorized((await store.read(PROFILE))?.value,token);
+      if(Object.keys(b).some(key=>!['beat','run','leave'].includes(key))||
+         Object.values(b).some(value=>typeof value!=='boolean'))
+        fail(400,'bad',{field:'enter'});
+      return {ok:true};
+    }
     if(action==='presence'&&method==='POST'){
       await authorized((await store.read(PROFILE))?.value,token);
       if(b.skillAck!==undefined&&b.skillAck!==null&&b.skillAck!==0)
