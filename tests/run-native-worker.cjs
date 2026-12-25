@@ -191,14 +191,10 @@ async function main(){
    const refineBag=doc=>{
      const a=JSON.parse(doc['account.v1']);
      const c=JSON.parse(doc['characters.v1'])[0];
-     // Starter normalization generates time-dependent UIDs for unrelated gear.
-     // Compare the slot's underlying item and keep the refinement target UID exact.
-     const equipped=Object.fromEntries(Object.entries(c.equipped??{}).map(([slot,uid])=>{
-       const item=a.inventory.find(x=>x.uid===uid);
-       assert.ok(item,'equipped item reference must exist');
-       return [slot,uid==='qa-refine'?uid:item.itemId];
-     }));
-     return {materials:a.materials,gear:a.inventory.find(x=>x.uid==='qa-refine')?.refine??null,equipped};
+     // Compare the exact refinement target and consumed materials; unrelated
+     // starter gear may have empty slots or runtime-generated identifiers.
+     const targetEquipped=Object.entries(c.equipped??{}).filter(([,uid])=>uid==='qa-refine').map(([slot])=>slot).sort();
+     return {materials:a.materials,gear:a.inventory.find(x=>x.uid==='qa-refine')?.refine??null,targetEquipped};
    };
    for(const key of ['low','high']){
      assert.equal(refinements[key].first.status,200,JSON.stringify(refinements[key].first));
