@@ -50,7 +50,10 @@ Run `python scripts/prepare-client.py`, then
 `python browser-platform/prepare-worker-engine.py` in an existing checkout.
 Generated files remain under `client/offline-api/` and should not be committed.
 The experiment blocks Worker fetch requests and accepts only the existing
-migration and validation operations. It is not hooked into the local game API
-and does not implement or simulate gameplay. The separate CI workflow runs the
+migration and validation operations. The standard API preview remains unchanged
+unless the generated entry is prepared with `--with-native-worker`; that opt-in
+connects the native migration operation to local login. It keeps the original
+document and revision before migration, and advances the revision only when the
+existing engine changes the document. This does not implement or simulate gameplay. The separate CI workflow runs the
 original project's synthetic migration fixture through both original Node and
 Chromium Worker hosts and compares results. No media is served or packaged.

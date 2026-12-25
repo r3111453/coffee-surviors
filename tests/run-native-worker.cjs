@@ -20,7 +20,7 @@ async function main(){
    const url=new URL(req.url,'http://localhost');
    if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><title>Worker parity test</title>');return;}
    // Restrict the test host to existing/generated JavaScript source.
-   if(!/^\/client\/(build|offline-api)\/[a-zA-Z0-9_.-]+\.(mjs|js)$/.test(url.pathname)){res.writeHead(404);res.end();return;}
+   if(!/^\/client\/(build|offline-api)\/[a-zA-Z0-9_.-]+\.(mjs|js)$/.test(url.pathname) && !/^\/browser-platform\/(local-api|local-store)\.mjs$/.test(url.pathname)){res.writeHead(404);res.end();return;}
    const source=path.join(root,url.pathname.slice(1));
    if(!fs.existsSync(source)){res.writeHead(404);res.end();return;}
    res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
@@ -50,6 +50,39 @@ async function main(){
      catch(e){return e.message==='unsupported';}
    });
    assert.equal(rejected,true);checks.push('unsupported operation fails closed');
+   const integration=await page.evaluate(async fixture=>{
+     const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
+     const {createLocalApi}=await import('/browser-platform/local-api.mjs');
+     const {openLocalStore}=await import('/browser-platform/local-store.mjs');
+     const name='worker-login-test-'+crypto.randomUUID();
+     const storage=await openLocalStore({name});
+     const api=await createLocalApi({store:storage,migrateDocument:doc=>runNativeWorker({doc,body:{op:'secondJobsMigrate'}})});
+     const send=async(action,method,body,token)=>{
+       const headers={'content-type':'application/json'};
+       if(token)headers['x-session']=token;
+       const req=new Request(location.origin+'/api/'+action,{method,headers,body:JSON.stringify(body)});
+       const resp=await api.handle(req,action);
+       return {status:resp.status,body:await resp.json()};
+     };
+     try{
+       const credentials={name:'preview_test',password:'test-only-password'};
+       const reg=await send('register','POST',credentials);
+       if(reg.status!==200)throw new Error('register '+JSON.stringify(reg));
+       const saved=await send('save','PUT',{rev:0,wid:'workerfixture',doc:fixture},reg.body.token);
+       if(saved.status!==200)throw new Error('save '+JSON.stringify(saved));
+       const login=await send('login','POST',credentials);
+       if(login.status!==200)throw new Error('login '+JSON.stringify(login));
+       const stored=(await storage.read('local-profile')).value;
+       const second=await send('login','POST',credentials);
+       return {rev:login.body.rev,doc:login.body.doc,backup:stored.migrationBackup,secondRev:second.body.rev};
+     }finally{api.close();indexedDB.deleteDatabase(name);}
+   },fixtures[0]);
+   const expected=JSON.parse(run('node',['scripts/native-ledger.mjs'],JSON.stringify({doc:fixtures[0],body:{op:'secondJobsMigrate'}})));
+   assert.deepEqual(integration.doc,expected.doc);
+   assert.deepEqual(integration.backup,{rev:1,doc:fixtures[0]});
+   assert.equal(integration.rev,2);
+   assert.equal(integration.secondRev,2);
+   checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
    console.log(JSON.stringify({passed:checks.length,checks},null,2));
  }finally{try{if(browser)await browser.close();}finally{server.close();}}
 }

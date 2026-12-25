@@ -33,7 +33,8 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name}={}) {
+export async function createLocalApi({store, name, migrateDocument}={}) {
+  if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
   store ??= await openLocalStore({name});
   async function change(fn) {
     for (let i=0;i<8;i++) {
@@ -69,7 +70,20 @@ export async function createLocalApi({store, name}={}) {
       const raw=random(32), session=await digest(raw);
       return change(async old=>{
         if(!old||old.name.toLowerCase()!==b.name.toLowerCase()||old.pass!==await verifier(b.password,old.salt)) fail(401,'credentials');
-        const next={...old,session};
+        let next={...old,session};
+        if(migrateDocument){
+          // A verified native adapter may migrate the existing document on login.
+          // Keep the pre-migration snapshot and advance the save revision atomically.
+          const result=await migrateDocument(structuredClone(old.doc));
+          if(!object(result)||!Array.isArray(result.changed)||!object(result.doc))
+            fail(502,'nativeMigrationInvalid');
+          const migrated=validDoc(result.doc);
+          if(canonical(migrated)!==canonical(old.doc)){
+            if(!result.changed.length)fail(502,'nativeMigrationInvalid');
+            next={...next,doc:migrated,rev:old.rev+1,
+              migrationBackup:old.migrationBackup??{rev:old.rev,doc:old.doc}};
+          }
+        }
         return {next,reply:{...profileReply(next),token:raw}};
       });
     }
