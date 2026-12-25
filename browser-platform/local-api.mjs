@@ -35,7 +35,8 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument, nativeOperation}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle}={}) {
+  if(runLifecycle!==undefined&&(!object(runLifecycle)||typeof runLifecycle.open!=='function'||typeof runLifecycle.settle!=='function'))throw new TypeError('Invalid run lifecycle adapter');
   if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
   store ??= await openLocalStore({name});
@@ -150,8 +151,64 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         // Do not roll back account/session or revision, even when restoring an old document.
         const rev=old.rev+1,reply={rev,...trade()};
         return {next:{...old,doc,rev,restoreBackup:backup(old.rev,old.doc),
+          ...(old.runs?{runs:old.runs.map(r=>r.state==='open'?{...r,state:'cancelled'}:r)}:{}),
           receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
       });
+    }
+    // Optional lifecycle journal. The caller must supply trusted rule adapters;
+    // the default preview never opens or settles a game run.
+    if(runLifecycle&&action==='run'&&method==='POST'){
+      if(typeof b.key!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.key))fail(400,'bad',{field:'run.key'});
+      const signature=await digest('run-open:'+canonical(b));
+      return change(async old=>{
+        await authorized(old,token);
+        const records=old.runs??[];
+        const prior=records.find(r=>r.key===b.key);
+        if(prior){
+          if(prior.openSignature!==signature||prior.state==='cancelled')fail(409,'intent');
+          return {reply:prior.openReply};
+        }
+        const id=random(24);
+        let opened;
+        try{opened=await runLifecycle.open({doc:structuredClone(old.doc),request:structuredClone(b),id});}
+        catch{fail(400,'runRejected');}
+        if(!object(opened)||!object(opened.context)||!object(opened.reply))fail(502,'runAdapterInvalid');
+        const doc=Object.hasOwn(opened,'doc')?validDoc(opened.doc):old.doc;
+        const changed=canonical(doc)!==canonical(old.doc);
+        const next={...old,doc,rev:old.rev+Number(changed)};
+        const reply={...opened.reply,...(changed?profileReply(next):{}),run:id};
+        const entry={id,key:b.key,state:'open',context:opened.context,openSignature:signature,openReply:reply};
+        return {next:{...next,runs:[...records,entry]},reply};
+      },{retry:false});
+    }
+    if(runLifecycle&&action==='op'&&method==='POST'&&['runstate','loot'].includes(b.op)){
+      if(typeof b.key!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.key))fail(400,'bad',{field:'run.key'});
+      if(b.op==='runstate'){
+        const old=await authorized((await store.read(PROFILE))?.value,token);
+        const entry=(old.runs??[]).find(r=>r.key===b.key);
+        if(!entry||entry.state==='cancelled')fail(404,'run');
+        return {s:entry.state};
+      }
+      const signature=await digest('run-settle:'+canonical(b));
+      return change(async old=>{
+        await authorized(old,token);
+        const records=old.runs??[];
+        const entry=records.find(r=>r.key===b.key);
+        if(!entry||entry.state==='cancelled')fail(403,'run');
+        if(entry.state==='done'){
+          if(entry.settleSignature!==signature)fail(409,'intent');
+          return {reply:{...entry.settleReply,...profileReply(old),again:true}};
+        }
+        let outcome;
+        try{outcome=await runLifecycle.settle({doc:structuredClone(old.doc),request:structuredClone(b),id:entry.id,context:structuredClone(entry.context)});}
+        catch{fail(400,'runRejected');}
+        if(!object(outcome)||!object(outcome.reply)||!object(outcome.doc))fail(502,'runAdapterInvalid');
+        const doc=validDoc(outcome.doc);
+        const next={...old,doc,rev:old.rev+1};
+        const finished={...entry,state:'done',settleSignature:signature,settleReply:outcome.reply};
+        const reply={...outcome.reply,...profileReply(next)};
+        return {next:{...next,runs:records.map(r=>r.key===entry.key?finished:r)},reply};
+      },{retry:false});
     }
     // Opt-in adapter for a limited set of existing native operations.
     if(action==='op'&&method==='POST'&&nativeOperation){
