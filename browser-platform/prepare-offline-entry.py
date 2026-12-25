@@ -28,17 +28,25 @@ def replace(match):
 html, count = re.subn(pattern, replace, html)
 if count != 1:
     raise SystemExit("Expected exactly one original client module entry; no files written")
-if args.with_native_worker:
-    subprocess.run([sys.executable, str(root / "browser-platform" / "prepare-worker-engine.py")], check=True)
-target = client / "offline-api"
-target.mkdir(exist_ok=True)
-for file in ("local-store.mjs", "local-api.mjs", "offline-bootstrap.mjs"):
-    shutil.copyfile(root / "browser-platform" / file, target / file)
+# Validate the original entry and all utility inputs before writing generated files.
 # Keep the original online entry unchanged; mark only the offline preview.
 html, head_count = re.subn(r'(<head\b[^>]*>)',
     r'\1\n<meta name="robots" content="noindex, nofollow, noarchive">',
     html, count=1, flags=re.IGNORECASE)
 if head_count != 1:
     raise SystemExit("Missing HTML head; refusing to generate indexable preview")
+platform = root / "browser-platform"
+utilities = ("local-store.mjs", "local-api.mjs", "offline-bootstrap.mjs",
+             "backup-manager.html", "backup-manager.mjs")
+for file in utilities:
+    if not (platform / file).is_file():
+        raise SystemExit(f"Missing required offline utility: {file}")
+if args.with_native_worker:
+    subprocess.run([sys.executable, str(platform / "prepare-worker-engine.py")], check=True)
+target = client / "offline-api"
+target.mkdir(exist_ok=True)
+for file in utilities:
+    shutil.copyfile(platform / file, target / file)
 (client / "offline-api-preview.html").write_text(html, encoding="utf-8")
 print("Generated client/offline-api-preview.html (API preview, NOT a playable offline game)")
+print("Generated client/offline-api/backup-manager.html (same-origin local backup utility)")

@@ -2,6 +2,8 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '..');
@@ -10,23 +12,38 @@ const files = new Map([
   ['/browser-platform/local-store.mjs', 'text/javascript; charset=utf-8'],
   ['/browser-platform/local-api.mjs', 'text/javascript; charset=utf-8'],
   ['/tests/local-api-browser.html', 'text/html; charset=utf-8'],
-  ['/browser-platform/backup-manager.html', 'text/html; charset=utf-8'],
-  ['/browser-platform/backup-manager.mjs', 'text/javascript; charset=utf-8'],
+  ['/offline-api/backup-manager.html', 'text/html; charset=utf-8'],
+  ['/offline-api/backup-manager.mjs', 'text/javascript; charset=utf-8'],
+  ['/offline-api/local-store.mjs', 'text/javascript; charset=utf-8'],
+  ['/offline-api/local-api.mjs', 'text/javascript; charset=utf-8'],
 ]);
+function prepareFixture(fixture) {
+  const client=path.join(fixture,'client'), platform=path.join(fixture,'browser-platform');
+  fs.mkdirSync(client); fs.mkdirSync(platform);
+  fs.writeFileSync(path.join(client,'index.html'),
+    '<!doctype html><html><head></head><body><script type="module" crossorigin src="./build/main-fixture.js"></script></body></html>');
+  for(const name of ['prepare-offline-entry.py','local-store.mjs','local-api.mjs','offline-bootstrap.mjs','backup-manager.html','backup-manager.mjs']){
+    fs.copyFileSync(path.join(root,'browser-platform',name),path.join(platform,name));
+  }
+  execFileSync('python3',[path.join(platform,'prepare-offline-entry.py')],{stdio:'inherit'});
+}
 async function main() {
+  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'offline-entry-'));
   const server = http.createServer((req, res) => {
     const relative=req.url.replace(/^\/coffee-surviors(?=\/)/,'');
     const type = files.get(relative);
     if (!type) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, {'Content-Type': type});
-    fs.createReadStream(path.join(root, relative.slice(1))).pipe(res);
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
+    const base=relative.startsWith('/offline-api/')?path.join(fixture,'client'):root;
+    fs.createReadStream(path.join(base, relative.slice(1))).pipe(res);
   });
   let browser;
   try {
+    prepareFixture(fixture);
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
     browser = await chromium.launch({headless:true});
     const page = await browser.newPage();
     for (const test of ['storage-browser.html','local-api-browser.html']) {
@@ -38,7 +55,7 @@ async function main() {
     }
     await backupManagerTest(browser,'http://127.0.0.1:'+server.address().port);
   } finally {
-    try { if (browser) await browser.close(); } finally { server.close(); }
+    try { if (browser) await browser.close(); } finally { server.close(); fs.rmSync(fixture,{recursive:true,force:true}); }
   }
 }
 async function backupManagerTest(browser,origin){
@@ -54,7 +71,8 @@ async function backupManagerTest(browser,origin){
     return JSON.parse(fs.readFileSync(await download.path(),'utf8'));
   }
   try{
-    await page.goto(origin+'/coffee-surviors/browser-platform/backup-manager.html');
+    await page.goto(origin+'/coffee-surviors/offline-api/backup-manager.html');
+    assert.equal(await page.locator('meta[name=robots]').getAttribute('content'),'noindex, nofollow, noarchive');checked('generated manager requests no search indexing');
     await page.evaluate(async()=>{
       const {createLocalApi}=await import('./local-api.mjs');
       const api=await createLocalApi();
@@ -97,7 +115,7 @@ async function backupManagerTest(browser,origin){
     const previous=await readDownload('#export-previous');
     assert.deepEqual(previous,{format:exported.format,sourceRev:2,doc:{synthetic:'3'}});checked('prior snapshot is downloadable');
     await page.locator('#sign-out').click();await waitStatus('已登出');assert.equal(await page.locator('#manager').isHidden(),true);checked('logout hides document controls');
-    assert.ok(network.every(url=>url.startsWith(origin+'/coffee-surviors/browser-platform/')||url===origin+'/favicon.ico'||url.startsWith('blob:')));checked('manager uses no remote or HTTP API requests');
+    assert.ok(network.every(url=>url.startsWith(origin+'/coffee-surviors/offline-api/')||url===origin+'/favicon.ico'||url.startsWith('blob:')));checked('manager uses no remote or HTTP API requests');
     console.log('backup-manager: '+JSON.stringify({passed:checks.length,checks},null,2));
   }finally{await context.close();}
 }
