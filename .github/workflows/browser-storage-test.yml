@@ -25,6 +25,7 @@ jobs:
           python3 tests/test_serve_offline_preview.py
           python3 tests/test_api_route_audit.py
           python3 tests/test_environment_snapshot.py
+          python3 tests/test_prepare_pages_root.py
       - name: Verify committed client entry dependencies
         run: python3 browser-platform/prepare-offline-entry.py --check-tracked
       - name: Inventory original API route names

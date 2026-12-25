@@ -8,6 +8,7 @@ const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '..');
 const files = new Map([
+  ['/', 'text/html; charset=utf-8'],
   ['/tests/storage-browser.html', 'text/html; charset=utf-8'],
   ['/browser-platform/local-store.mjs', 'text/javascript; charset=utf-8'],
   ['/browser-platform/local-api.mjs', 'text/javascript; charset=utf-8'],
@@ -34,6 +35,12 @@ function prepareFixture(fixture) {
     fs.copyFileSync(path.join(root,'browser-platform',name),path.join(platform,name));
   }
   execFileSync('python3',[path.join(platform,'prepare-offline-entry.py')],{stdio:'inherit'});
+  // The staging tree contains synthetic fixture files only, never the game.
+  const pages=path.join(fixture,'pages');
+  fs.mkdirSync(pages);
+  fs.copyFileSync(path.join(client,'offline-api-preview.html'),path.join(pages,'offline-api-preview.html'));
+  for(const dir of ['offline-api','build'])fs.cpSync(path.join(client,dir),path.join(pages,dir),{recursive:true});
+  execFileSync('python3',[path.join(root,'browser-platform','prepare-pages-root.py'),pages],{stdio:'inherit'});
 }
 async function main() {
   const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'offline-entry-'));
@@ -43,8 +50,8 @@ async function main() {
     const type = files.get(relative);
     if (!type) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, {'Content-Type': type});
-    const base=(relative.startsWith('/offline-api/')||relative==='/offline-api-preview.html'||relative==='/build/main-fixture.js')?path.join(fixture,'client'):root;
-    fs.createReadStream(path.join(base, relative.slice(1))).pipe(res);
+    const base=(relative==='/'||relative.startsWith('/offline-api/')||relative==='/offline-api-preview.html'||relative==='/build/main-fixture.js')?path.join(fixture,'pages'):root;
+    fs.createReadStream(path.join(base, relative==='/'?'index.html':relative.slice(1))).pipe(res);
   });
   let browser;
   try {
@@ -77,7 +84,9 @@ async function previewStartupTest(browser,origin){
   const loaded=()=>page.waitForSelector('html[data-offline-startup="module-loaded"] body[data-fixture-loaded="yes"]',{state:'attached'});
   const failed=()=>page.waitForSelector('html[data-offline-startup="failed"] #offline-startup-error');
   try {
-    await page.goto(url); await loaded();
+    await page.goto(origin+'/coffee-surviors/');
+    await page.waitForURL(url);await loaded();
+    checks.push('project root navigates to the generated local entry using a relative Pages handoff');
     checks.push('generated preview initializes storage before importing the fixture client');
     const result=await page.evaluate(async()=>{
       const call=async(action,method='GET',body,token)=>{
