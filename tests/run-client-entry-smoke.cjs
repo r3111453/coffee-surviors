@@ -1,0 +1,126 @@
+// Asset-free diagnostic for the existing generated client entry.
+// No images, fonts, media, external connections, service workers or audio
+// playback are permitted. This is NOT a playable-game verification.
+const http=require('node:http');
+const path=require('node:path');
+const fs=require('node:fs');
+const {chromium}=require('playwright');
+const root=path.resolve(__dirname,'../client');
+const prefix='/coffee-surviors/';
+const entry='offline-api-preview.html';
+const allowed=relative=>relative===entry||relative==='training.css'||relative==='rules.json'||relative==='status.json'||
+  /^(build|offline-api)\/[A-Za-z0-9_.-]+\.(js|mjs|css)$/.test(relative);
+const type=relative=>relative.endsWith('.html')?'text/html; charset=utf-8':
+  relative.endsWith('.css')?'text/css; charset=utf-8':
+  relative.endsWith('.json')?'application/json':'text/javascript; charset=utf-8';
+
+async function main(){
+ const server=http.createServer((req,res)=>{
+   const url=new URL(req.url,'http://localhost');
+   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);res.end();return;}
+   if(url.pathname===prefix+'qa-seed.html'){
+     res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><title>Test account fixture</title>');return;
+   }
+   if(!url.pathname.startsWith(prefix)){res.writeHead(404);res.end();return;}
+   const rel=url.pathname.slice(prefix.length);
+   if(!allowed(rel)){res.writeHead(404);res.end();return;}
+   const file=path.join(root,rel);
+   if(!fs.existsSync(file)||!fs.statSync(file).isFile()||!fs.realpathSync(file).startsWith(root+path.sep)){
+     res.writeHead(404);res.end();return;
+   }
+   res.writeHead(200,{'Content-Type':type(rel),'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow, noarchive'});
+   if(req.method==='HEAD'){res.end();return;}
+   fs.createReadStream(file).pipe(res);
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ let browser;
+ const report={scope:'asset-free original entry; not a playable game',stages:[],blocked:{},errors:[],diagnostics:null};
+ let page;
+ const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
+ try{
+   browser=await chromium.launch({headless:true,args:['--mute-audio']});
+   const context=await browser.newContext({serviceWorkers:'block'});
+   const origin='http://127.0.0.1:'+server.address().port;
+   await context.route('**/*',route=>{
+     const request=route.request(),url=new URL(request.url());
+     const rel=url.pathname.startsWith(prefix)?url.pathname.slice(prefix.length):'';
+     if(url.origin===origin&&(rel==='qa-seed.html'||allowed(rel))&&
+       !['image','media','font'].includes(request.resourceType()))return route.continue();
+     const key=url.origin===origin?request.resourceType():'external';
+     report.blocked[key]=(report.blocked[key]??0)+1;
+     return route.abort();
+   });
+   await context.addInitScript(()=>{
+     // Do not instantiate playback or audio synthesis in this code-only check.
+     const deny=()=>{throw new DOMException('Audio unavailable in asset-free diagnostic','NotSupportedError');};
+     if(globalThis.AudioContext)globalThis.AudioContext=deny;
+     if(globalThis.webkitAudioContext)globalThis.webkitAudioContext=deny;
+     if(globalThis.OfflineAudioContext)globalThis.OfflineAudioContext=deny;
+     if(globalThis.webkitOfflineAudioContext)globalThis.webkitOfflineAudioContext=deny;
+     if(globalThis.Audio)globalThis.Audio=deny;
+     if(globalThis.HTMLMediaElement)HTMLMediaElement.prototype.play=()=>Promise.reject(new DOMException('Media unavailable','NotSupportedError'));
+   });
+   page=await context.newPage();
+   page.on('dialog',dialog=>dialog.accept());
+   await page.addLocatorHandler(page.locator('#acc-decline'),button=>button.click());
+   page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
+   await page.goto(origin+prefix+'qa-seed.html');
+   // Use a disposable local profile, initialized through the actual bootstrap.
+   const initialSession=await page.evaluate(async()=>{
+     const {enableOfflineApiPreview}=await import('./offline-api/offline-bootstrap.mjs');
+     await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
+     const response=await fetch('./api/register',{method:'POST',headers:{'content-type':'application/json'},
+       body:JSON.stringify({name:'ui_smoke',password:'test-only-password',doc:{}})});
+     if(!response.ok)throw Error('fixture registration '+response.status);
+     const {openLocalStore}=await import('./offline-api/local-store.mjs');
+     const store=await openLocalStore();
+     try{return (await store.read('local-profile')).value.session;}finally{store.close();}
+   });
+   mark('disposable profile created');
+   await page.goto(origin+prefix+entry,{waitUntil:'domcontentloaded',timeout:25000});
+   await page.waitForFunction(()=>['module-loaded','failed'].includes(document.documentElement.dataset.offlineStartup),null,{timeout:40000});
+   if(await page.locator('html').getAttribute('data-offline-startup')!=='module-loaded')
+     throw Error('existing entry did not finish module import');
+   mark('original entry module imported');
+   const loginTab=page.locator('[data-sp-tab="login"]');
+   await loginTab.waitFor({state:'visible',timeout:12000});
+   await loginTab.click({timeout:12000});
+   await page.locator('#sp-login [name=username]').fill('ui_smoke',{timeout:10000});
+   await page.locator('#sp-login [name=password]').fill('test-only-password',{timeout:10000});
+   await page.locator('#sp-login button[type=submit]').click({timeout:10000});
+   // Verify the actual UI request caused a new local session, without logging it.
+   await page.waitForFunction(async previous=>{
+     const {openLocalStore}=await import('./offline-api/local-store.mjs');
+     const store=await openLocalStore();
+     try{const record=await store.read('local-profile');return !!record?.value.session&&record.value.session!==previous;}
+     finally{store.close();}
+   },initialSession,{timeout:35000,polling:500});
+   mark('original login controls authenticated through local API');
+   const play=page.locator('#sp-play');
+   await play.waitFor({state:'visible',timeout:12000});
+   await play.click({timeout:20000});
+   await page.locator('#charselect').waitFor({state:'visible',timeout:20000});
+   mark('original character selection visible without serving media');
+   await page.locator('#btn-create').click({timeout:12000});
+   await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
+   await page.locator('#cc-ok').click({timeout:12000});
+   await page.waitForFunction(async()=>{
+     const {openLocalStore}=await import('./offline-api/local-store.mjs');
+     const store=await openLocalStore();
+     try{
+       const record=await store.read('local-profile');
+       const list=JSON.parse(record?.value.doc?.['characters.v1']??'[]');
+       return list.some(character=>character?.name==='EntrySmoke');
+     }finally{store.close();}
+   },null,{timeout:35000,polling:500});
+   mark('original character creation control committed its local document');
+ }catch(error){
+   report.blocker=String(error.message).split('\n')[0].slice(0,200);
+   process.exitCode=1;
+ }finally{
+   if(page)try{report.diagnostics=await page.evaluate(()=>globalThis.offlinePreviewDiagnostics?.()??null);}catch{}
+   console.log(JSON.stringify(report,null,2));
+   try{if(browser)await browser.close();}finally{server.close();}
+ }
+}
+main().catch(error=>{console.error(String(error.message));process.exitCode=1;});

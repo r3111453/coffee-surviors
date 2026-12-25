@@ -30,3 +30,7 @@ jobs:
       - run: python tests/test-run-environment.py
       - run: python browser-platform/prepare-offline-entry.py --with-native-worker --with-regular-runs
       - run: node tests/run-native-worker.cjs
+      - name: Diagnose original client entry without game media
+        continue-on-error: true
+        timeout-minutes: 4
+        run: node tests/run-client-entry-smoke.cjs
