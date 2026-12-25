@@ -20,7 +20,7 @@ async function main(){
    const url=new URL(req.url,'http://localhost');
    if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><title>Worker parity test</title>');return;}
    // Test-only workers pin randomness. No RNG override is present in the shipped adapter.
-   if(['/qa-refine-low.mjs','/qa-refine-high.mjs'].includes(url.pathname)){
+   if(['/qa-refine-low.mjs','/qa-refine-high.mjs','/qa-settlement-high.mjs'].includes(url.pathname)){
      const random=url.pathname.includes('low')?'0':'0.999999';
      res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
      res.end("import '/client/offline-api/native-worker.mjs'; Math.random=()=>"+random+";");
@@ -208,6 +208,91 @@ async function main(){
      checks.push('refine '+key+' replay never repeats consumption or random draw');
    }
    checks.push('client-provided refine rate override ignored');
+   // Exercise the original settlement engine with existing registry data and a
+   // synthetic document. No stage/monster/reward values are authored here.
+   const rules=JSON.parse(fs.readFileSync(path.join(root,'client/rules.json'),'utf8'));
+   let stageId,mobId;
+   for(const [id,stage] of Object.entries(rules.stages)){
+     if(stage.arena||stage.story)continue;
+     const mob=(stage.waves??[]).flatMap(w=>w.pool??[]).find(m=>Object.hasOwn(rules.cardDrops,m));
+     if(mob){stageId=id;mobId=mob;break;}
+   }
+   assert.ok(stageId&&mobId,'existing registry must supply a settlement fixture');
+   const lootChar=JSON.parse(fixtures[1]['characters.v1'])[0];
+   const lootDoc={'characters.v1':JSON.stringify([lootChar]),'account.v1':JSON.stringify({inventory:[],cards:{},kafra:0,materials:{},unlocks:[]})};
+   // This explicit fixture uses no administrative overrides; it is not a
+   // production environment snapshot or server-side opening validator.
+   const context={stage:stageId,character_id:lootChar.id,request:{},extra_monsters:[],cap:{},dropRates:{},cardRates:{},equipmentRates:{},groupPool:false,rollSettlement:true};
+   const loot={op:'loot',key:'qa-settlement-01',kills:{[mobId]:1},dr:{[mobId]:[0,1]}};
+   const nodeLoot=JSON.parse(run('node',['--import','data:text/javascript,'+encodeURIComponent('Math.random=()=>0.999999'),'scripts/native-ledger.mjs'],JSON.stringify({doc:lootDoc,body:loot,run:context})));
+   assert.ok(nodeLoot.granted.cards.length>0,'existing fixture produces a card reward');
+   const settlement=await page.evaluate(async({lootDoc,loot,context})=>{
+     const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
+     const {createLocalApi}=await import('/browser-platform/local-api.mjs');
+     const options={workerUrl:new URL('/qa-settlement-high.mjs',location.href)};
+     async function rejected(payload){
+       try{await runNativeWorker(payload,options);return null;}catch(error){return error.message;}
+     }
+     const direct=await runNativeWorker({doc:lootDoc,body:loot,run:context},options);
+     const noSnapshot=await rejected({doc:lootDoc,body:loot});
+     const groupSnapshot=await rejected({doc:lootDoc,body:loot,run:{...context,groupPool:true}});
+     const invalidMob=await rejected({doc:lootDoc,body:{...loot,kills:{'not-a-real-fixture-monster':1},dr:{}},run:context});
+     let engineCalls=0;
+     const name='qa-native-settlement-'+crypto.randomUUID();
+     const api=await createLocalApi({name,runLifecycle:{
+       // Test-only opening: the stored context is supplied by the test fixture.
+       open:async()=>({context,reply:{}}),
+       settle:async({doc,request,context:stored})=>{
+         engineCalls++;
+         const result=await runNativeWorker({doc,body:request,run:stored},options);
+         return {doc:result.doc,reply:{granted:result.granted}};
+       }
+     }});
+     const send=async(action,method,body,token)=>{
+       const headers={'content-type':'application/json'};
+       if(token)headers['x-session']=token;
+       const response=await api.handle(new Request(location.origin+'/api/'+action,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})}),action);
+       return {status:response.status,body:await response.json()};
+     };
+     try{
+       const reg=await send('register','POST',{name:'loot_test',password:'test-only-password'});
+       const token=reg.body.token;
+       const seed=await send('save','PUT',{rev:0,wid:'qa-loot-seed',doc:lootDoc},token);
+       if(seed.status!==200)throw Error('settlement fixture save failed');
+       const opened=await send('run','POST',{key:loot.key},token);
+       const first=await send('op','POST',loot,token);
+       const again=await send('op','POST',loot,token);
+       const altered=await send('op','POST',{...loot,dr:{}},token);
+       const read=await send('save','GET',undefined,token);
+       return {direct,noSnapshot,groupSnapshot,invalidMob,opened,first,again,altered,read,engineCalls};
+     }finally{api.close();indexedDB.deleteDatabase(name);}
+   },{lootDoc,loot,context});
+   const lootBag=doc=>{
+     const a=JSON.parse(doc['account.v1']);
+     return {cards:a.cards,materials:a.materials,kafra:a.kafra,inventory:a.inventory.map(x=>x.itemId).sort()};
+   };
+   assert.deepEqual(settlement.direct.granted,nodeLoot.granted);
+   assert.deepEqual(lootBag(settlement.direct.doc),lootBag(nodeLoot.doc));
+   checks.push('existing solo settlement reward and account projection match Node');
+   assert.equal(settlement.noSnapshot,'invalidRunSnapshot');
+   assert.equal(settlement.groupSnapshot,'invalidRunSnapshot');
+   checks.push('settlement worker rejects missing context and group context');
+   assert.equal(settlement.invalidMob,'loot.monster');
+   checks.push('existing native monster validation rejects invalid fixture');
+   assert.equal(settlement.opened.status,200);
+   assert.equal(settlement.first.status,200,JSON.stringify(settlement.first));
+   assert.deepEqual(settlement.first.body.granted,nodeLoot.granted);
+   assert.deepEqual(lootBag(settlement.first.body.doc),lootBag(nodeLoot.doc));
+   assert.equal(settlement.first.body.rev,2);
+   checks.push('existing settlement result commits through optional run journal');
+   assert.equal(settlement.again.status,200);
+   assert.equal(settlement.again.body.again,true);
+   assert.deepEqual(settlement.again.body.granted,settlement.first.body.granted);
+   assert.equal(settlement.altered.status,409);
+   assert.equal(settlement.engineCalls,1);
+   assert.equal(settlement.read.body.rev,2);
+   assert.deepEqual(settlement.read.body.doc,settlement.first.body.doc);
+   checks.push('settlement replay and conflicting intent never invoke engine twice');
    console.log(JSON.stringify({passed:checks.length,checks},null,2));
  }finally{try{if(browser)await browser.close();}finally{server.close();}}
 }
