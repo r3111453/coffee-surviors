@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import mimetypes
 from pathlib import Path
 
 HOOK = '''<script>
@@ -68,7 +69,7 @@ def apply(root):
             continue
         with path.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-        files[rel] = {'hash': digest, 'size': path.stat().st_size}
+        files[rel] = {'hash': digest, 'size': path.stat().st_size, 'type': mimetypes.guess_type(rel)[0] or 'application/octet-stream'}
     manifest = json.dumps(files, ensure_ascii=True, separators=(',', ':'))
     (root / 'cache-manifest.json').write_text(manifest, encoding='utf-8')
     worker = Path(__file__).with_name('pages-cache-worker.js').read_text(encoding='utf-8')

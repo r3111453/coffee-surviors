@@ -249,7 +249,7 @@ async function main(){
      if(!await firstStage.isVisible()&&!await talk.isVisible()){
        const marker=await captain.boundingBox();
        if(!marker)throw Error('First-stage entry marker not visible');
-       await page.mouse.click(marker.x+marker.width/2,marker.y+80);
+       await page.mouse.click(marker.x+marker.width/2,marker.y+Math.min(35,marker.height+12));
      }
      await firstStage.or(talk).first().waitFor({state:'visible',timeout:25000});
      if(!await firstStage.isVisible())await talk.click({timeout:10000});

@@ -2,22 +2,22 @@
 const CACHE='coffee-surviors-content-v1';
 const pending=new Map();
 const base=new URL(self.registration.scope);
-const key=hash=>new URL('__coffee_cache__/'+hash,base).href;
+const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
 async function getFile(path){
- const hash=FILES[path].hash;
+ const hash=key(FILES[path]);
  if(!pending.has(hash))pending.set(hash,loadFile(path).finally(()=>pending.delete(hash)));
  return (await pending.get(hash)).clone();
 }
 async function loadFile(path){
  const item=FILES[path], cache=await caches.open(CACHE);
- const hit=await cache.match(key(item.hash));
+ const hit=await cache.match(key(item));
  if(hit)return hit;
  const response=await fetch(new URL(path,base),{cache:'no-cache'});
  if(!response.ok)throw Error('Download failed: '+path);
  const bytes=await response.clone().arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==item.hash)throw Error('Version mismatch: '+path);
- await cache.put(key(item.hash),response.clone());
+ await cache.put(key(item),response.clone());
  return response;
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
