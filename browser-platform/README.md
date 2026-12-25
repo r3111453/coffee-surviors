@@ -134,3 +134,19 @@ combat, validate any game-specific run parameters, or expose game rules.
 The tests inject synthetic callbacks and use actual IndexedDB, with no game
 assets or game data. Original combat integration still requires the existing
 server-specific configuration, validation, and settlement interfaces.
+
+## Existing solo settlement worker parity
+
+The isolated native Worker accepts the existing `loot` transaction only when
+the host provides an explicit solo run snapshot (stage, character, request,
+additional monster list, drop/card/equipment rate objects, solo pool flag and
+settlement flag). An omitted snapshot or group pool is rejected. The adapter
+only calls the existing native computation; it contains no reward formula or
+game-specific registry data. A test reads the checkout's existing registry to
+select a synthetic settlement fixture, invokes the original Node subprocess and
+the Chromium Worker, compares the reward and account projection, then commits
+the result via the opt-in run journal and checks replay. The test configuration
+has no administrative overrides and uses a controlled random sample in the
+test harness only. The regular preview does not enable run opening/settlement
+callbacks; full server configuration, timing/validation, and post-run growth
+and story processing are not implemented or claimed by this parity test.
