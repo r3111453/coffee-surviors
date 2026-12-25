@@ -153,19 +153,40 @@ async function backupManagerTest(browser,origin){
     assert.equal(await page.locator('meta[name=robots]').getAttribute('content'),'noindex, nofollow, noarchive');checked('generated manager requests no search indexing');
     await page.evaluate(async()=>{
       const {createLocalApi}=await import('./local-api.mjs');
-      const api=await createLocalApi();
+      const api=await createLocalApi({runLifecycle:{
+        open:async()=>({context:{synthetic:'fixture'},reply:{ok:true}}),
+        settle:async()=>{throw Error('must not settle fixture');}
+      }});
       const req=(action,method,body,token)=>api.handle(new Request(location.origin+'/api/'+action,{method,headers:{'content-type':'application/json',...(token?{'x-session':token}:{})},body:JSON.stringify(body)}),action);
       const reg=await req('register','POST',{name:'backupuser',password:'test-only-password'});
       if(reg.status!==200)throw Error('register fixture');
       const {token}=await reg.json();
       const seeded=await req('save','PUT',{rev:0,wid:'manager-seed-01',doc:{synthetic:'1'}},token);
       if(seeded.status!==200)throw Error('seed fixture');
+      for(const key of ['pending-fixture-01','pending-fixture-02']){
+        const opened=await req('run','POST',{key},token);
+        if(opened.status!==200)throw Error('seed pending fixture');
+      }
       api.close();
     });
     await page.locator('#name').fill('backupuser');await page.locator('#password').fill('incorrect-password');
     await page.locator('#sign-in').click();await waitStatus('不正確');checked('manager rejects incorrect local credentials');
     await page.locator('#password').fill('test-only-password');await page.locator('#sign-in').click();await waitStatus('已登入');
     assert.match(await page.locator('#revision').innerText(),/版本：1/);checked('manager loads at project subpath');
+    assert.match(await page.locator('#pending-summary').innerText(),/2 筆/);
+    assert.equal(await page.locator('#cancel-run').isDisabled(),true);
+    await page.locator('#pending-run').selectOption('pending-fixture-01');
+    assert.equal(await page.locator('#cancel-run').isDisabled(),true);checked('interrupted operation cancellation requires explicit confirmation');
+    await page.locator('#confirm-cancel').check();
+    await page.locator('#pending-run').selectOption('pending-fixture-02');
+    assert.equal(await page.locator('#confirm-cancel').isChecked(),false);checked('changing cancellation target clears confirmation');
+    await page.locator('#confirm-cancel').check();
+    await page.locator('#cancel-run').click();await waitStatus('未完成流程已取消');
+    assert.match(await page.locator('#pending-summary').innerText(),/1 筆/);
+    assert.match(await page.locator('#revision').innerText(),/版本：1/);
+    assert.equal(await page.locator('#pending-run option[value="pending-fixture-01"]').count(),1);
+    assert.equal(await page.locator('#pending-run option[value="pending-fixture-02"]').count(),0);
+    checked('selected cancellation removes only one pending entry without advancing save revision');
     const exported=await readDownload('#export-current');
     assert.deepEqual(exported,{format:'browser-platform-local-save-v1',sourceRev:1,doc:{synthetic:'1'}});checked('browser downloads portable document without profile metadata');
     const fileInput=page.locator('#backup-file');
@@ -189,6 +210,7 @@ async function backupManagerTest(browser,origin){
     assert.equal(await page.locator('#restore').isDisabled(),true);checked('refresh resets confirmation');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.match(await page.locator('#revision').innerText(),/版本：3/);checked('restore succeeds after explicit refresh and confirmation');
+    assert.match(await page.locator('#pending-summary').innerText(),/0 筆/);checked('restore clears pending journal list');
     assert.deepEqual((await readDownload('#export-current')).doc,imported.doc);checked('restored document exported exactly');
     const previous=await readDownload('#export-previous');
     assert.deepEqual(previous,{format:exported.format,sourceRev:2,doc:{synthetic:'3'}});checked('prior snapshot is downloadable');

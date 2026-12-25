@@ -5,8 +5,8 @@ let api;
 try{api=await createLocalApi();}
 catch(error){$('sign-in').disabled=true;$('status').textContent='無法開啟本機資料庫。請確認瀏覽器允許 IndexedDB。';throw error;}
 const maxBytes=64*1024*1024;
-let token=null,current=null,previous=null,selected=null,busy=false,selectionVersion=0;
-const controls=['sign-in','refresh','export-current','export-previous','backup-file','confirm','restore','sign-out'];
+let token=null,current=null,previous=null,selected=null,pending=[],busy=false,selectionVersion=0;
+const controls=['sign-in','refresh','export-current','export-previous','backup-file','confirm','restore','sign-out','pending-run','confirm-cancel','cancel-run'];
 function status(message){$('status').textContent=message;}
 function render(){
   $('login').hidden=!!token;$('manager').hidden=!token;
@@ -15,13 +15,30 @@ function render(){
   $('export-current').disabled=busy||!current;
   $('export-previous').disabled=busy||!previous;
   $('restore').disabled=busy||!current||!selected||!$('confirm').checked;
+  $('pending-run').disabled=busy||pending.length===0;
+  const chosen=pending.some(run=>run.key===$('pending-run').value);
+  $('confirm-cancel').disabled=busy||!chosen;
+  $('cancel-run').disabled=busy||!chosen||!$('confirm-cancel').checked;
 }
 function clearSelection(){
   selectionVersion++;selected=null;$('backup-file').value='';$('confirm').checked=false;
   $('selected-file').textContent='尚未選擇檔案。';
 }
+function setPending(items){
+  pending=items;
+  const placeholder=document.createElement('option');
+  placeholder.value='';placeholder.textContent=items.length?'請選擇流程':'無待處理流程';
+  $('pending-run').replaceChildren(placeholder);
+  for(const run of items){
+    const option=document.createElement('option');
+    option.value=run.key;option.textContent=run.key;
+    $('pending-run').append(option);
+  }
+  $('pending-summary').textContent='待處理流程：'+items.length+' 筆。';
+  $('confirm-cancel').checked=false;
+}
 function reset(){
-  token=null;current=null;previous=null;clearSelection();render();
+  token=null;current=null;previous=null;clearSelection();setPending([]);render();
 }
 async function request(action,method='GET',body){
   const headers={'content-type':'application/json'};
@@ -43,9 +60,11 @@ async function refresh(){
   current=next;
   try{previous=await request('local-backup-previous');}
   catch(error){if(error.status===404)previous=null;else throw error;}
+  setPending((await request('local-runs')).pending);
 }
 function explain(error){
   if(error.status===401)return '帳號、密碼不正確，或登入已失效。';
+  if(error.message==='runAlreadyCompleted')return '此流程已完成，不能取消。請重新讀取。';
   if(error.status===409)return '存檔版本已變更。請重新讀取，確認後再還原。';
   if(error.status===400)return '備份格式不正確，或尚未確認還原。';
   return '操作失敗，未確認完成。請重新讀取存檔。';
@@ -113,6 +132,15 @@ $('restore').addEventListener('click',()=>void run(async()=>{
   clearSelection();
   await refresh();
   status('還原成功。新版本：'+result.rev+'。');
+}));
+$('pending-run').addEventListener('change',()=>{$('confirm-cancel').checked=false;render();});
+$('confirm-cancel').addEventListener('change',render);
+$('cancel-run').addEventListener('click',()=>void run(async()=>{
+  const key=$('pending-run').value;
+  if(!pending.some(entry=>entry.key===key)||!$('confirm-cancel').checked)return;
+  const result=await request('local-run-cancel','POST',{key,confirmCancel:true});
+  await refresh();
+  status('未完成流程已取消。存檔版本：'+result.rev+'。');
 }));
 $('sign-out').addEventListener('click',()=>void run(async()=>{
   await request('logout','POST',{});reset();status('已登出。');
