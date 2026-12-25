@@ -45,5 +45,16 @@ class EnvironmentSnapshotTest(unittest.TestCase):
             prepare.read_environment_snapshot(self.root)
 
 
+    def test_uses_existing_talent_projection_without_importing_module(self):
+        path = self.root / "scripts/environment.py"
+        with path.open("a") as stream:
+            stream.write("\nraise RuntimeError('must not import original module')\n"
+                         "def talent_snapshot(settings, job=None):\n"
+                         "    return {'fixture': settings['synthetic']}\n")
+        settings = prepare.read_environment_snapshot(self.root)["settings"]
+        self.assertEqual(prepare.read_native_talent_snapshot(settings, self.root),
+                         {"fixture": {"enabled": True}})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

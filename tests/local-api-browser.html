@@ -4,7 +4,7 @@
 import {createLocalApi, installLocalFetch} from '../browser-platform/local-api.mjs';
 const result=document.querySelector('#result'), checks=[];
 function check(name,ok){if(!ok)throw new Error(name);checks.push(name);}
-const name='local-api-test-'+crypto.randomUUID();
+const name='local-api-test-'+crypto.randomUUID(), validatedName=name+'-validated';
 let api, restore;
 async function send(action, method='GET', body, token, prefix='/api/'){
  const headers={'Content-Type':'application/json'};
@@ -196,9 +196,33 @@ try{
  check('environment exposes only the supplied build snapshot',env.status===200&&env.body.revision===2&&env.body.settings.synthetic.flag===true);
  check('environment mutation remains unsupported',(await send('environment','POST',{settings:{synthetic:{flag:false}}},localToken)).status===501);
  check('environment read never changes account document',(await send('save','GET',undefined,localToken)).body.rev===10);
+ // A fresh synthetic profile exercises the opt-in document validation boundary.
+ restore();api.close();
+ let validatedCalls=0;
+ api=await createLocalApi({name:validatedName,validateDocument:async(oldDoc,nextDoc)=>{
+   validatedCalls++;
+   if(nextDoc.reject==='true')throw Error('synthetic invalid document');
+   if(nextDoc.version==='0')return {starterGrantsVersion:0};
+   if(oldDoc.initial!==undefined&&oldDoc.initial!=='true')throw Error('old document missing');
+   return {starterGrantsVersion:1};
+ }});
+ restore=installLocalFetch(api);
+ const credentials={name:'validateduser',password:'test-only-password'};
+ check('validator rejects malformed initialization before creating account',(await send('register','POST',{...credentials,doc:{reject:'true'}})).status===400);
+ check('incompatible validation receipt rejects initialization',(await send('register','POST',{...credentials,doc:{version:'0'}})).status===503);
+ const validatedRegistration=await send('register','POST',{...credentials,doc:{initial:'true'}});
+ const validatedToken=validatedRegistration.body.token;
+ check('validated nonempty initialization commits unchanged',validatedRegistration.status===200&&validatedRegistration.body.rev===0&&validatedRegistration.body.doc.initial==='true');
+ check('invalid ordinary save is not committed',(await send('save','PUT',{rev:0,wid:'validated-bad-01',patch:{reject:'true'}},validatedToken)).status===400);
+ check('failed validation leaves previous document intact',(await send('save','GET',undefined,validatedToken)).body.rev===0);
+ const validWrite={rev:0,wid:'validated-good-01',patch:{ordinary:'true'}};
+ check('validated ordinary save succeeds',(await send('save','PUT',validWrite,validatedToken)).body.rev===1);
+ const beforeReplay=validatedCalls;
+ check('write receipt replays without calling validator again',(await send('save','PUT',validWrite,validatedToken)).body.rev===1&&validatedCalls===beforeReplay);
+
 
 
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
-finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
+finally{restore?.();api?.close();indexedDB.deleteDatabase(name);indexedDB.deleteDatabase(validatedName);}
 </script></html>

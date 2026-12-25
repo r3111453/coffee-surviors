@@ -93,6 +93,18 @@ def read_environment_settings(root=ROOT):
 def read_refine_settings():
     return read_environment_settings()["refine"]
 
+def read_native_talent_snapshot(settings, root=ROOT):
+    """Invoke the checkout's existing pure settings projection, not a server."""
+    tree = ast.parse((root / "scripts/environment.py").read_text("utf-8"))
+    function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "talent_snapshot")
+    namespace = {}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "environment.py:talent_snapshot", "exec"), namespace)
+    result = namespace["talent_snapshot"](settings)
+    if not isinstance(result, dict):
+        raise SystemExit("Invalid repository talent snapshot")
+    return result
+
+
 def read_regular_run_contract(root=ROOT):
     """Use the original server's capability function for a limited ordinary-run experiment."""
     rules = json.loads((root / "client" / "rules.json").read_text("utf-8"))
@@ -135,6 +147,8 @@ def prepare():
     settings = {key: snapshot["settings"][key] for key in RUN_FIELDS}
     rates = snapshot["settings"]["refine"]
     OUT.mkdir(parents=True, exist_ok=True)
+    talents = read_native_talent_snapshot(snapshot["settings"])
+    (OUT / "local-talents.mjs").write_text("export default " + json.dumps(talents, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "local-environment.mjs").write_text("export default " + json.dumps(snapshot, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "refine-settings.mjs").write_text("export default " + json.dumps(rates, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "regular-run-contract.mjs").write_text("export default " + json.dumps(read_regular_run_contract(), allow_nan=False) + ";\n", encoding="utf-8")

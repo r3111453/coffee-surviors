@@ -24,10 +24,13 @@ export function createOfflineDiagnostics(limit=32) {
 }
 export async function enableOfflineApiPreview({nativeWorker=false,regularRuns=false}={}) {
   if(regularRuns&&!nativeWorker)throw new Error('Regular run preview requires native Worker');
-  let migrateDocument,nativeOperation,runLifecycle,environmentSnapshot;
+  let migrateDocument,nativeOperation,runLifecycle,environmentSnapshot,validateDocument;
   if(nativeWorker){
     const {runNativeWorker}=await import('./native-worker-client.mjs');
     environmentSnapshot=(await import('./local-environment.mjs')).default;
+    const talents=(await import('./local-talents.mjs')).default;
+    validateDocument=(doc,next)=>runNativeWorker({doc,body:{op:'secondJobsValidate',next,
+      jobRules:environmentSnapshot.settings.jobs},talents});
     migrateDocument=doc=>runNativeWorker({doc,body:{op:'secondJobsMigrate'}});
     nativeOperation=(doc,body)=>runNativeWorker({doc,body});
     if(regularRuns){
@@ -35,7 +38,7 @@ export async function enableOfflineApiPreview({nativeWorker=false,regularRuns=fa
       runLifecycle=createSoloRunLifecycle({execute:runNativeWorker});
     }
   }
-  const api = await createLocalApi({migrateDocument,nativeOperation,runLifecycle,environmentSnapshot});
+  const api = await createLocalApi({migrateDocument,nativeOperation,runLifecycle,environmentSnapshot,validateDocument});
   const diagnostics=createOfflineDiagnostics();
   installLocalFetch(api,{onDiagnostic:event=>diagnostics.record(event)});
   globalThis.offlinePreviewDiagnostics=()=>diagnostics.snapshot();

@@ -35,7 +35,8 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, environmentSnapshot}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, environmentSnapshot, validateDocument}={}) {
+  if(validateDocument!==undefined&&typeof validateDocument!=='function')throw new TypeError('Invalid document validator');
   if(runLifecycle!==undefined&&(!object(runLifecycle)||typeof runLifecycle.open!=='function'||typeof runLifecycle.settle!=='function'))throw new TypeError('Invalid run lifecycle adapter');
   if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
@@ -62,6 +63,13 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     if(!profile || !token || token.length>128 || profile.session!==await digest(token)) fail(401,'session');
     return profile;
   };
+  async function verifyDocument(oldDoc,nextDoc) {
+    if(!validateDocument)return;
+    let result;
+    try{result=await validateDocument(structuredClone(oldDoc),structuredClone(nextDoc));}
+    catch{fail(400,'bad',{field:'character.rules'});}
+    if(!object(result)||result.starterGrantsVersion!==1)fail(503,'nativeVersion');
+  }
   async function dispatch(method,action,b,token) {
     if(action==='health'&&method==='GET') return {ok:true,database:'IndexedDB',mode:'local-api-preview',gameplay:false};
     if(action==='environment'&&method==='GET'&&environmentSnapshot!==undefined)
@@ -80,13 +88,14 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     }
     if(action==='register'&&method==='POST'){
       credentials(b); const doc=validDoc(b.doc??{});
-      if(Object.keys(doc).length) fail(501,'offlineUnsupported',{action:'register-import'});
+      if(Object.keys(doc).length&&!validateDocument) fail(501,'offlineUnsupported',{action:'register-import'});
       const salt=random(16), pass=await verifier(b.password,salt), raw=random(32), session=await digest(raw);
       return change(async old=>{
         if(old) fail(409,'nameTaken');
+        await verifyDocument({},doc);
         const next={name:b.name,salt,pass,session,rev:0,doc,receipts:[]};
         return {next,reply:{...profileReply(next),token:raw}};
-      });
+      },{retry:!validateDocument});
     }
     if(action==='login'&&method==='POST'){
       credentials(b);
@@ -135,10 +144,11 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
           }
           validDoc(doc);
         }
+        await verifyDocument(old.doc,doc);
         const rev=old.rev+1, reply={rev,...trade()};
         // Empty/offline document API is intentionally not a game-state authority.
         return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
-      });
+      },{retry:!validateDocument});
     }
     // Portable document backups do not contain profile credentials, session or receipts.
     if((action==='local-backup'||action==='local-backup-previous')&&method==='GET'){
