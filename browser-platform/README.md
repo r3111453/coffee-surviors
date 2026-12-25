@@ -191,3 +191,9 @@ No battle simulation, assets, special modes, or progression are implemented
 by this adapter. The test serves JavaScript only, not game media or the game
 entry, and uses synthetic local documents. The generated runtime files are
 build output and are not committed or distributed by this workflow.
+
+## Private-sharing deployment policy
+
+Prioritize original solo gameplay. Defer multiplayer-only modes; do not replace them with invented solo mechanics. Do not publish until the original client completes a real solo gameplay loop and asset distribution is authorized.
+
+The offline entry includes `noindex, nofollow, noarchive`. Do not generate sitemaps, submit search listings, or add analytics. The adjacent `robots.txt` template is for a dedicated hosting origin only: robots rules are read at the origin root, not the GitHub Pages project subdirectory. For project Pages, retain readable noindex metadata; blocking crawlers can prevent them from seeing noindex. Do not change a shared origin's robots policy without authorization. These measures are not access control; a public URL remains accessible to others.
