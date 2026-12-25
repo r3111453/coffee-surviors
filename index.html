@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111c2d">
+<title>Coffee Survivors · 單機網頁版</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0d1522;color:#f1e9d8}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;overflow-x:hidden}
+body{background:radial-gradient(ellipse at top,#283f51,#101a29 65%,#0c1320)}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#111b2ae8;border-bottom:1px solid #527083}
+header strong{font-size:19px;letter-spacing:.5px;color:#f5d19c}header small{color:#acc2cc}
+button,select{font:inherit;cursor:pointer}button{border:1px solid #6c8796;border-radius:9px;background:#294054;color:#faf4ea;padding:10px 16px}button:hover,button:focus-visible{background:#395b70;outline:2px solid #99d4e3;outline-offset:2px}
+button.primary{background:linear-gradient(#a76a3e,#754524);border-color:#deb079;font-weight:700}button.primary:hover{background:#b87947}
+button:disabled{opacity:.45;cursor:not-allowed}select{background:#23364a;color:#fff;border:1px solid #678092;border-radius:7px;padding:8px}
+#layout{max-width:1350px;margin:auto;padding:12px}
+#hud{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.stat{background:#1b2a3edc;border:1px solid #496072;border-radius:8px;padding:8px 11px;min-height:57px}.stat small{display:block;font-size:12px;color:#a6c0ce}.stat b{font-size:18px;font-variant-numeric:tabular-nums}
+#gameWrap{position:relative;border:2px solid #6c8798;border-radius:12px;overflow:hidden;box-shadow:0 15px 60px #0008;background:#25453d;touch-action:none}
+canvas{display:block;width:100%;aspect-ratio:1100/680;object-fit:contain}
+#xpTrack{height:9px;margin-top:10px;background:#273447;border-radius:9px;overflow:hidden}#xpFill{height:100%;width:0;background:linear-gradient(90deg,#41acbf,#a9e8dc);transition:width .1s}
+#bottom{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:11px;align-items:center}
+.muted{color:#adc1cc;font-size:13px}#bottom .group{display:flex;gap:8px;flex-wrap:wrap}
+.overlay{position:absolute;inset:0;background:#08121cdf;display:flex;align-items:center;justify-content:center;padding:16px;z-index:5;overflow:auto}
+.overlay.hidden{display:none}.panel{max-width:580px;width:100%;padding:25px;background:linear-gradient(#263b50,#162637);border:2px solid #8199a3;border-radius:14px;box-shadow:0 20px 80px #0009;text-align:center}
+.panel h1,.panel h2{margin:0 0 12px;color:#f5d19c}.panel p{color:#d0dce0;line-height:1.6}.panel .row{display:flex;justify-content:center;flex-wrap:wrap;gap:9px;margin-top:13px}
+.choice{display:block;text-align:left;width:100%;margin:10px 0;padding:13px}.choice strong{display:block;color:#ffe0a3}.choice small{display:block;color:#d1dce5;margin-top:4px}
+#results{white-space:pre-line;line-height:1.75}
+#touchControls{position:absolute;left:22px;bottom:22px;display:none;z-index:2;touch-action:none}
+#stickBase{width:112px;height:112px;background:#bfd6dd26;border:2px solid #d8e6ef6e;border-radius:50%;position:relative}
+#stickDot{position:absolute;width:48px;height:48px;left:30px;top:30px;border-radius:50%;background:#c5ddea88;border:2px solid #effaffb2}
+a{color:#99e1ef}#note{margin:9px 4px;color:#a6bec8;font-size:12px}
+@media(pointer:coarse){#touchControls{display:block}}
+@media(max-width:700px){header strong{font-size:15px}header small{font-size:11px}#layout{padding:5px}#hud{gap:3px;margin-bottom:5px}.stat{padding:5px;min-height:44px}.stat b{font-size:13px}.stat small{font-size:10px}#bottom{padding:5px}#bottom button{padding:8px}#gameWrap{border-radius:5px}}
+</style>
+</head>
+<body>
+<header><strong>☕ Coffee Survivors <small>· GitHub Pages 單機版</small></strong><small>純前端 · 不需註冊 · 本機存檔</small></header>
+<main id="layout">
+ <section id="hud">
+  <div class="stat"><small>角色 / 等級</small><b id="job">—</b></div>
+  <div class="stat"><small>生命</small><b id="health">—</b></div>
+  <div class="stat"><small>存活時間</small><b id="time">00:00</b></div>
+  <div class="stat"><small>擊殺</small><b id="kills">0</b></div>
+  <div class="stat"><small>本場 Zeny</small><b id="coins">0</b></div>
+ </section>
+ <div id="gameWrap">
+  <canvas id="game" width="1100" height="680" aria-label="Coffee Survivors 遊戲畫面"></canvas>
+  <div id="touchControls"><div id="stickBase"><div id="stickDot"></div></div></div>
+  <div class="overlay" id="home">
+   <div class="panel">
+    <h1>☕ Coffee Survivors</h1>
+    <p>承接 Coffee 世界觀的<strong>獨立單機生存模式</strong>。選擇職業、閃避魔物、自動攻擊、收集經驗與強化能力。每場生存 5 分鐘即獲勝。</p>
+    <div class="row"><label>職業 <select id="classSelect"><option value="sword">劍士</option><option value="mage">法師</option><option value="archer">弓箭手</option><option value="thief">盜賊</option><option value="acolyte">服事</option><option value="merchant">商人</option></select></label>
+    <label>地圖 <select id="stageSelect"><option value="field">普隆德拉原野</option><option value="payon">斐揚森林</option><option value="sewer">地下水道</option><option value="geffen">吉芬原野</option><option value="byalan">海底洞窟</option></select></label></div>
+    <div class="row"><button class="primary" id="start">開始冒險</button><button id="resume" hidden>繼續未完成的冒險</button></div>
+    <p id="wallet">累積 Zeny：0</p>
+    <div class="row"><button id="buy">永久升級（100 Zeny）</button><button id="export">匯出存檔</button><button id="import">匯入存檔</button></div>
+    <small class="muted">WASD / 方向鍵移動 · P 暫停 · 手機使用左下搖桿。免後端，資料僅儲存在此瀏覽器。</small>
+   </div>
+  </div>
+  <div class="overlay hidden" id="upgrade"><div class="panel"><h2>✨ 升級！請選擇一項能力</h2><div id="upChoices"></div><small class="muted">可按 1、2、3 快速選擇</small></div></div>
+  <div class="overlay hidden" id="end"><div class="panel"><h2 id="endTitle">冒險結束</h2><p id="results"></p><div class="row"><button class="primary" id="retry">再玩一次</button><button id="backHome">返回主畫面</button></div></div></div>
+  <div class="overlay hidden" id="pause"><div class="panel"><h2>⏸ 已暫停</h2><div class="row"><button class="primary" id="unpause">繼續</button><button id="quit">儲存並返回主畫面</button></div></div></div>
+ </div>
+ <div id="xpTrack"><div id="xpFill"></div></div>
+ <div id="bottom"><span class="muted" id="stageName">選擇職業與地圖開始遊戲</span><span class="group"><button id="pauseBtn">暫停 / 繼續（P）</button><button id="menuBtn">返回主畫面</button></span></div>
+ <p id="note">這是為 GitHub Pages 製作的純前端單機移植原型，使用原專案的魔物圖像；原版多人、交易、後台及 PostgreSQL 功能未移植，遊戲數值也不是與原版完全一致。</p>
+</main>
+<input id="fileInput" type="file" accept="application/json,.json" hidden>
+<script>
+"use strict";
+(function(){
+const $=id=>document.getElementById(id),canvas=$("game"),ctx=canvas.getContext("2d");
+const W=1100,H=680,STORE="coffee-pages-solo-v1",RUNSTORE="coffee-pages-run-v1";
+const JOBS={
+ sword:{name:"劍士",color:"#dca46a",hp:145,power:25,rate:.67,speed:190,shots:1},
+ mage:{name:"法師",color:"#929dea",hp:84,power:40,rate:.97,speed:183,shots:1},
+ archer:{name:"弓箭手",color:"#c4d67f",hp:94,power:21,rate:.43,speed:205,shots:1},
+ thief:{name:"盜賊",color:"#ba93d6",hp:106,power:19,rate:.34,speed:239,shots:1},
+ acolyte:{name:"服事",color:"#f4dba1",hp:125,power:20,rate:.76,speed:197,shots:1},
+ merchant:{name:"商人",color:"#b3cfbd",hp:118,power:24,rate:.65,speed:189,shots:1}
+};
+const STAGES={
+ field:{name:"普隆德拉原野",color:"#406f56",mobs:["poring","fabre","lunatic","drops"],boss:"angeling"},
+ payon:{name:"斐揚森林",color:"#315848",mobs:["willow","spore","bigfoot","rocker"],boss:"eclipse"},
+ sewer:{name:"地下水道",color:"#56614b",mobs:["thief_bug","tarou","familiar","poison_spore"],boss:"argiope"},
+ geffen:{name:"吉芬原野",color:"#5b6551",mobs:["hornet","creamy","poporing","mandragora"],boss:"deviling"},
+ byalan:{name:"海底洞窟",color:"#305d75",mobs:["plankton","hydra","kukre","vadon"],boss:"deviace"}
+};
+const UPGRADES=[
+ {id:"power",title:"磨利武器",desc:"傷害提升 25%",apply:s=>s.power*=1.25},
+ {id:"haste",title:"加速攻擊",desc:"攻擊間隔縮短 17%",apply:s=>s.rate*=.83},
+ {id:"boots",title:"輕盈步伐",desc:"移動速度提升 14%",apply:s=>s.speed*=1.14},
+ {id:"heal",title:"治癒術",desc:"回復 50 生命並增加 25 最大生命",apply:s=>{s.maxHp+=25;s.hp=Math.min(s.maxHp,s.hp+50)}},
+ {id:"multi",title:"連射",desc:"每次攻擊增加一發彈幕",apply:s=>s.shots=Math.min(7,s.shots+1)},
+ {id:"range",title:"鷹眼",desc:"射程增加 18%",apply:s=>s.range*=1.18},
+ {id:"crit",title:"致命之擊",desc:"暴擊率提升 12%",apply:s=>s.crit=Math.min(.75,s.crit+.12)},
+ {id:"def",title:"堅韌",desc:"受到傷害降低 18%",apply:s=>s.armor=Math.min(.7,1-(1-s.armor)*.82)},
+ {id:"magnet",title:"尋寶磁石",desc:"拾取範圍大幅提升",apply:s=>s.magnet+=54},
+ {id:"pierce",title:"貫穿箭",desc:"投射物額外貫穿一名敵人",apply:s=>s.pierce+=1},
+ {id:"regen",title:"恢復之力",desc:"每秒恢復 1.2 生命",apply:s=>s.regen+=1.2},
+ {id:"exp",title:"學習心得",desc:"取得經驗提升 22%",apply:s=>s.expBonus+=.22}
+];
+let meta=load(STORE,{zeny:0,power:0,best:0,wins:0}),run=null,active=false,paused=false,upgrading=false,drawLast=0,stamp=0;
+let keys=new Set(),stick={x:0,y:0,on:false,pid:null},sprites=new Map(),banner=[],savingAt=0,chosen=[],spawnAt=0,shootAt=0,damageAt=0;
+function load(k,fallback){try{let x=JSON.parse(localStorage.getItem(k));return x&&typeof x==="object"?x:fallback}catch{return fallback}}
+function storeMeta(){localStorage.setItem(STORE,JSON.stringify(meta))}
+function saveRun(){if(run&&active)localStorage.setItem(RUNSTORE,JSON.stringify(run))}
+function clearRun(){localStorage.removeItem(RUNSTORE)}
+function show(id){for(const n of ["home","pause","upgrade","end"])$(n).classList.toggle("hidden",n!==id)}
+function hud(){if(!run)return;const p=run.p;$("job").textContent=JOBS[run.job].name+" Lv."+p.lv;$("health").textContent=Math.ceil(p.hp)+" / "+Math.round(p.maxHp);$("time").textContent=clock(run.time);$("kills").textContent=run.kills;$("coins").textContent=run.gold;$("stageName").textContent=STAGES[run.stage].name+" · "+(run.time<300?"存活 05:00 即勝利":"任務完成");$("xpFill").style.width=Math.max(0,Math.min(100,100*p.exp/p.next))+"%"}
+function clock(t){return String(Math.floor(t/60)).padStart(2,"0")+":"+String(Math.floor(t%60)).padStart(2,"0")}
+function home(){active=false;paused=false;upgrading=false;run=null;show("home");$("wallet").textContent="累積 Zeny："+meta.zeny+" · 最長存活："+clock(meta.best)+" · 通關："+meta.wins;$("buy").disabled=meta.zeny<100;$("buy").textContent="永久升級 Lv."+meta.power+"（100 Zeny）";$("resume").hidden=!localStorage.getItem(RUNSTORE);$("stageName").textContent="選擇職業與地圖開始遊戲"}
+function sprite(name){if(sprites.has(name))return;const img=new Image;let obj={img,frame:null,loaded:false};sprites.set(name,obj);fetch("client/assets/sprites/"+name+".json").then(r=>{if(!r.ok)throw Error("sprite");return r.json()}).then(j=>{obj.frame=j.frames[0];img.onload=()=>obj.loaded=true;img.src="client/assets/sprites/"+j.image}).catch(()=>{obj.loaded=false})}
+function prepareSprites(){for(let n of [...STAGES[run.stage].mobs,STAGES[run.stage].boss])sprite(n)}
+function reset(){const job=$("classSelect").value,stage=$("stageSelect").value,j=JOBS[job],boost=1+meta.power*.08;
+run={job,stage,time:0,kills:0,gold:0,enemies:[],bullets:[],drops:[],p:{x:1300,y:1100,hp:j.hp,maxHp:j.hp,lv:1,exp:0,next:35,power:j.power*boost,rate:j.rate,speed:j.speed,shots:j.shots,range:415,crit:.05,armor:0,magnet:85,pierce:0,regen:0,expBonus:0}};startRun()}
+function startRun(){active=true;paused=false;upgrading=false;show("");$("resume").hidden=true;prepareSprites();drawLast=0;spawnAt=0;shootAt=0;damageAt=0;savingAt=0;hud()}
+function resume(){const saved=load(RUNSTORE,null);if(!saved||!saved.p||!STAGES[saved.stage]||!JOBS[saved.job]){clearRun();home();return}run=saved;run.enemies=run.enemies||[];run.bullets=[];run.drops=run.drops||[];startRun()}
+function stopPaused(){if(!active||upgrading)return;paused=!paused;show(paused?"pause":"");if(!paused)drawLast=0}
+function finish(win){if(!active)return;active=false;paused=true;clearRun();const earned=run.gold+Math.floor(run.kills/7)+(win?120:0);meta.zeny+=earned;meta.best=Math.max(meta.best,Math.floor(run.time));if(win)meta.wins++;storeMeta();$("endTitle").textContent=win?"🏆 冒險成功！":"💀 冒險結束";$("results").textContent=JOBS[run.job].name+" · "+STAGES[run.stage].name+"\n存活："+clock(run.time)+"\n擊殺："+run.kills+"\n獲得 Zeny："+earned;show("end")}
+function makeEnemy(boss){const p=run.p,theta=Math.random()*Math.PI*2,r=560+Math.random()*100,x=Math.max(24,Math.min(2576,p.x+Math.cos(theta)*r)),y=Math.max(24,Math.min(2176,p.y+Math.sin(theta)*r));const pool=STAGES[run.stage];const type=boss?pool.boss:pool.mobs[Math.floor(Math.random()*Math.min(pool.mobs.length,1+Math.floor(run.time/35)))];const scale=1+run.time/125;run.enemies.push({x,y,type,hp:(boss?800:38)*scale,maxHp:(boss?800:38)*scale,speed:(boss?55:75+Math.random()*18)*(1+run.time/600),dmg:boss?24:9+Math.floor(run.time/55),r:boss?30:16,boss:!!boss,hit:0});sprite(type)}
+function addDrop(x,y,big){run.drops.push({x,y,exp:big?130:10+Math.floor(run.time/25),gold:big?28:Math.random()<.19?1:0})}
+function hurtEnemy(e,d){if(e.hp<=0)return;e.hp-=d;e.hit=.12;if(e.hp>0)return;run.kills++;addDrop(e.x,e.y,e.boss);e.hp=0}
+function grantXp(n){let p=run.p;p.exp+=Math.floor(n*(1+p.expBonus));if(p.exp>=p.next){p.exp-=p.next;p.lv++;p.next=Math.round(35+18*Math.pow(p.lv-1,1.28));levelUp()}}
+function levelUp(){upgrading=true;chosen=[];let all=[...UPGRADES];for(let i=0;i<3;i++)chosen.push(all.splice(Math.floor(Math.random()*all.length),1)[0]);$("upChoices").innerHTML="";chosen.forEach((u,i)=>{let b=document.createElement("button");b.className="choice";let title=document.createElement("strong");title.textContent=(i+1)+". "+u.title;let desc=document.createElement("small");desc.textContent=u.desc;b.append(title,desc);b.onclick=()=>choose(i);$("upChoices").appendChild(b)});show("upgrade")}
+function choose(n){if(!upgrading||!chosen[n])return;chosen[n].apply(run.p);upgrading=false;show("");saveRun();hud()}
+function step(dt){run.time+=dt;const p=run.p;let vx=0,vy=0;if(keys.has("arrowleft")||keys.has("a"))vx--;if(keys.has("arrowright")||keys.has("d"))vx++;if(keys.has("arrowup")||keys.has("w"))vy--;if(keys.has("arrowdown")||keys.has("s"))vy++;vx+=stick.x;vy+=stick.y;let l=Math.hypot(vx,vy);if(l){p.x=Math.max(25,Math.min(2575,p.x+vx/l*p.speed*dt));p.y=Math.max(25,Math.min(2175,p.y+vy/l*p.speed*dt))}p.hp=Math.min(p.maxHp,p.hp+p.regen*dt);
+spawnAt-=dt;if(spawnAt<=0&&run.enemies.length<165){const n=Math.min(5,1+Math.floor(run.time/80));for(let i=0;i<n;i++)makeEnemy(false);spawnAt=Math.max(.27,1.08-run.time/410)}const oldMinute=Math.floor((run.time-dt)/60),nowMinute=Math.floor(run.time/60);if(nowMinute>oldMinute&&nowMinute<=4)makeEnemy(true);
+for(const e of run.enemies){if(e.hp<=0)continue;const dx=p.x-e.x,dy=p.y-e.y,dist=Math.hypot(dx,dy)||1;e.x+=dx/dist*e.speed*dt;e.y+=dy/dist*e.speed*dt;e.hit=Math.max(0,e.hit-dt);if(dist<e.r+17&&damageAt<=0){p.hp-=e.dmg*(1-p.armor);damageAt=.52}}damageAt-=dt;
+shootAt-=dt;if(shootAt<=0){let enemies=run.enemies.filter(e=>e.hp>0&&Math.hypot(e.x-p.x,e.y-p.y)<p.range).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y));if(enemies.length){for(let i=0;i<p.shots;i++){let e=enemies[i%enemies.length],angle=Math.atan2(e.y-p.y,e.x-p.x)+(i-(p.shots-1)/2)*.13;run.bullets.push({x:p.x,y:p.y,vx:Math.cos(angle)*680,vy:Math.sin(angle)*680,life:.85,pierce:p.pierce,hit:[]})}shootAt=Math.max(.12,p.rate)}}
+for(const b of run.bullets){b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;for(const e of run.enemies){if(e.hp<=0||b.hit.includes(e)||Math.hypot(e.x-b.x,e.y-b.y)>e.r+7)continue;b.hit.push(e);hurtEnemy(e,p.power*(Math.random()<p.crit?2:1));if(b.pierce--<=0){b.life=0;break}}}
+run.bullets=run.bullets.filter(b=>b.life>0);run.enemies=run.enemies.filter(e=>e.hp>0&&Math.hypot(e.x-p.x,e.y-p.y)<1100);
+for(const d of run.drops){let dx=p.x-d.x,dy=p.y-d.y,dist=Math.hypot(dx,dy);if(dist<p.magnet&&dist>1){let speed=Math.min(dist,360*dt+120*dt*(p.magnet-dist)/p.magnet);d.x+=dx/dist*speed;d.y+=dy/dist*speed}if(dist<23){grantXp(d.exp);run.gold+=d.gold;d.taken=true;if(upgrading)break}}
+run.drops=run.drops.filter(d=>!d.taken);if(p.hp<=0){p.hp=0;finish(false)}else if(run.time>=300)finish(true);hud();savingAt+=dt;if(savingAt>5){saveRun();savingAt=0}}
+function drawHero(p){ctx.save();ctx.translate(p.x,p.y);ctx.fillStyle="#0005";ctx.beginPath();ctx.ellipse(0,18,24,10,0,0,Math.PI*2);ctx.fill();ctx.fillStyle=JOBS[run.job].color;ctx.fillRect(-13,-17,26,32);ctx.fillStyle="#f4cfaa";ctx.beginPath();ctx.arc(0,-20,13,0,Math.PI*2);ctx.fill();ctx.fillStyle="#452e33";ctx.fillRect(-12,-33,24,9);ctx.fillStyle="#333745";ctx.fillRect(-11,14,9,14);ctx.fillRect(3,14,9,14);ctx.fillStyle="#ebedec";ctx.fillRect(-4,-20,3,3);ctx.fillRect(5,-20,3,3);ctx.restore()}
+function drawSprite(e){let a=sprites.get(e.type);if(a&&a.loaded&&a.frame){let f=a.frame,scale=e.boss?1.5:1.0;ctx.drawImage(a.img,f[0],f[1],f[2],f[3],e.x-f[2]*scale/2,e.y-f[3]*scale/2,f[2]*scale,f[3]*scale)}else{ctx.fillStyle=e.boss?"#a555b3":"#f3a3b9";ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,Math.PI*2);ctx.fill()}if(e.hit){ctx.strokeStyle="#ffffff";ctx.lineWidth=2;ctx.strokeRect(e.x-17,e.y-20,34,40)}if(e.boss){ctx.fillStyle="#161b27";ctx.fillRect(e.x-34,e.y-46,68,7);ctx.fillStyle="#ed6c70";ctx.fillRect(e.x-34,e.y-46,68*Math.max(0,e.hp/e.maxHp),7)}}
+function draw(){ctx.clearRect(0,0,W,H);ctx.fillStyle=run?STAGES[run.stage].color:"#34594b";ctx.fillRect(0,0,W,H);if(!run){ctx.fillStyle="#b8d2c2";ctx.textAlign="center";ctx.font="bold 28px system-ui";ctx.fillText("Coffee Survivors",W/2,H/2);return}
+const p=run.p;ctx.save();ctx.translate(W/2-p.x,H/2-p.y);let x0=Math.floor((p.x-W/2)/70)*70,y0=Math.floor((p.y-H/2)/70)*70;for(let x=x0;x<p.x+W/2+70;x+=70)for(let y=y0;y<p.y+H/2+70;y+=70){let h=Math.abs(Math.sin(x*.011+y*.032)*1181)%1;ctx.fillStyle=h>.65?"#a4cf9b22":"#142b3322";ctx.fillRect(x+4,y+4,63,63);if(h>.84){ctx.fillStyle="#99c49c66";ctx.beginPath();ctx.arc(x+35,y+35,4,0,7);ctx.fill()}}
+ctx.strokeStyle="#e4e5b342";ctx.lineWidth=6;ctx.strokeRect(0,0,2600,2200);
+for(let d of run.drops){ctx.fillStyle=d.gold?"#ffc75c":"#65f0d1";ctx.beginPath();ctx.arc(d.x,d.y,d.gold?6:5,0,7);ctx.fill()}
+let actors=[...run.enemies,{...p,hero:true}].sort((a,b)=>a.y-b.y);for(let e of actors)e.hero?drawHero(p):drawSprite(e);
+for(let b of run.bullets){ctx.strokeStyle=run.job==="mage"?"#d2adff":run.job==="archer"?"#e5f7b4":"#fff2af";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x-b.vx*.016,b.y-b.vy*.016);ctx.stroke()}
+ctx.restore();ctx.fillStyle="#122d3bb8";ctx.fillRect(13,12,250,17);ctx.fillStyle="#e87a7a";ctx.fillRect(13,12,250*Math.max(0,p.hp/p.maxHp),17);ctx.strokeStyle="#c1dce1";ctx.strokeRect(13,12,250,17);ctx.fillStyle="#fff";ctx.font="bold 14px system-ui";ctx.fillText("HP "+Math.ceil(p.hp)+" / "+Math.round(p.maxHp),22,25)}
+function frame(ts){if(!drawLast)drawLast=ts;const dt=Math.min(.045,(ts-drawLast)/1000);drawLast=ts;if(run&&active&&!paused&&!upgrading&&dt>0)step(dt);draw();requestAnimationFrame(frame)}
+function moveStick(ev){const rect=$("stickBase").getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;let dx=ev.clientX-cx,dy=ev.clientY-cy,dist=Math.max(1,Math.hypot(dx,dy)),amount=Math.min(1,dist/45);stick.x=dx/dist*amount;stick.y=dy/dist*amount;$("stickDot").style.transform="translate("+(stick.x*30)+"px,"+(stick.y*30)+"px)"}
+const pad=$("stickBase");pad.addEventListener("pointerdown",ev=>{ev.preventDefault();stick.on=true;stick.pid=ev.pointerId;pad.setPointerCapture(ev.pointerId);moveStick(ev)});pad.addEventListener("pointermove",ev=>{if(stick.on&&stick.pid===ev.pointerId)moveStick(ev)});function release(ev){if(stick.pid!==ev.pointerId)return;stick.on=false;stick.pid=null;stick.x=stick.y=0;$("stickDot").style.transform=""}pad.addEventListener("pointerup",release);pad.addEventListener("pointercancel",release);
+document.addEventListener("keydown",ev=>{let key=ev.key.toLowerCase();if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(key))ev.preventDefault();keys.add(key);if(key==="p"&&!ev.repeat)stopPaused();if(upgrading&&"123".includes(key))choose(Number(key)-1)});document.addEventListener("keyup",ev=>keys.delete(ev.key.toLowerCase()));window.addEventListener("blur",()=>{keys.clear();stick.x=stick.y=0;if(active&&!paused&&!upgrading)stopPaused()});
+$("start").onclick=()=>{clearRun();reset()};$("resume").onclick=resume;$("pauseBtn").onclick=stopPaused;$("unpause").onclick=stopPaused;$("quit").onclick=()=>{saveRun();home()};$("menuBtn").onclick=()=>{if(active){saveRun();home()}else home()};$("retry").onclick=()=>{clearRun();reset()};$("backHome").onclick=home;
+$("buy").onclick=()=>{if(meta.zeny<100)return;meta.zeny-=100;meta.power++;storeMeta();home()};
+$("export").onclick=()=>{const text=JSON.stringify({version:1,meta,run:load(RUNSTORE,null)},null,2),url=URL.createObjectURL(new Blob([text],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="coffee-survivors-save.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
+$("import").onclick=()=>$("fileInput").click();$("fileInput").onchange=async ev=>{let file=ev.target.files[0];if(!file)return;try{let j=JSON.parse(await file.text());if(j.version!==1||!j.meta||!Number.isFinite(j.meta.zeny)||j.meta.zeny<0||!Number.isFinite(j.meta.power)||j.meta.power<0)throw Error("invalid");meta={zeny:Math.floor(j.meta.zeny),power:Math.floor(j.meta.power),best:j.meta.best||0,wins:j.meta.wins||0};storeMeta();if(j.run&&JOBS[j.run.job]&&STAGES[j.run.stage]&&j.run.p)localStorage.setItem(RUNSTORE,JSON.stringify(j.run));else clearRun();home();alert("已匯入存檔")}catch(e){alert("存檔格式不正確，無法匯入")}ev.target.value=""};
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&active&&!paused&&!upgrading){saveRun();stopPaused()}});
+home();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
