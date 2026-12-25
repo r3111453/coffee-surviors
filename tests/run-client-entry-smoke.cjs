@@ -34,7 +34,7 @@ async function main(){
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  let browser;
- const report={scope:'asset-free original entry; not a playable game',stages:[],blocked:{},errors:[],diagnostics:null};
+ const report={scope:'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],clickObstructions:[],errors:[],diagnostics:null};
  let page;
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
@@ -48,6 +48,12 @@ async function main(){
        !['image','media','font'].includes(request.resourceType()))return route.continue();
      const key=url.origin===origin?request.resourceType():'external';
      report.blocked[key]=(report.blocked[key]??0)+1;
+     // Record only plain local resource path names, not queries, domains,
+     // request bodies, or arbitrary user data. Bound the diagnostic output.
+     if(url.origin===origin&&request.resourceType()==='fetch'&&
+       /^\/[A-Za-z0-9_./-]{1,160}$/.test(url.pathname)&&
+       !url.pathname.includes('/api/')&&!report.blockedLocalFetches.includes(url.pathname)&&
+       report.blockedLocalFetches.length<24)report.blockedLocalFetches.push(url.pathname);
      return route.abort();
    });
    await context.addInitScript(()=>{
@@ -63,6 +69,29 @@ async function main(){
    page=await context.newPage();
    page.on('dialog',dialog=>dialog.accept());
    await page.addLocatorHandler(page.locator('#acc-decline'),button=>button.click());
+   // A diagnostic-only DOM click may distinguish an asset-loading overlay
+   // from a missing event handler. Never dispatch on a disabled/hidden control.
+   // Such a fallback is recorded explicitly and is NOT normal UI playability.
+   async function clickControl(selector){
+     const locator=page.locator(selector);
+     await locator.waitFor({state:'visible',timeout:12000});
+     try{await locator.click({timeout:5000});return;}
+     catch(error){
+       const info=await locator.evaluate(el=>{
+         const rect=el.getBoundingClientRect();
+         const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+         const describe=node=>node?{tag:node.tagName,id:node.id||null,
+           classes:[...node.classList].slice(0,8),pointerEvents:getComputedStyle(node).pointerEvents}:null;
+         return {disabled:el.matches(':disabled,[aria-disabled="true"]'),
+           target:describe(el),top:describe(hit),hitTarget:!!hit&&(hit===el||el.contains(hit))};
+       });
+       report.clickObstructions.push({selector,...info,fallback:false});
+       if(info.disabled||info.hitTarget)throw error;
+       await locator.dispatchEvent('click');
+       report.clickObstructions.at(-1).fallback=true;
+       console.log('DIAGNOSTIC DOM click only: '+selector);
+     }
+   }
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
@@ -82,12 +111,10 @@ async function main(){
    if(await page.locator('html').getAttribute('data-offline-startup')!=='module-loaded')
      throw Error('existing entry did not finish module import');
    mark('original entry module imported');
-   const loginTab=page.locator('[data-sp-tab="login"]');
-   await loginTab.waitFor({state:'visible',timeout:12000});
-   await loginTab.click({timeout:12000});
+   await clickControl('[data-sp-tab="login"]');
    await page.locator('#sp-login [name=username]').fill('ui_smoke',{timeout:10000});
    await page.locator('#sp-login [name=password]').fill('test-only-password',{timeout:10000});
-   await page.locator('#sp-login button[type=submit]').click({timeout:10000});
+   await clickControl('#sp-login button[type=submit]');
    // Verify the actual UI request caused a new local session, without logging it.
    await page.waitForFunction(async previous=>{
      const {openLocalStore}=await import('./offline-api/local-store.mjs');
@@ -96,14 +123,12 @@ async function main(){
      finally{store.close();}
    },initialSession,{timeout:35000,polling:500});
    mark('original login controls authenticated through local API');
-   const play=page.locator('#sp-play');
-   await play.waitFor({state:'visible',timeout:12000});
-   await play.click({timeout:20000});
+   await clickControl('#sp-play');
    await page.locator('#charselect').waitFor({state:'visible',timeout:20000});
    mark('original character selection visible without serving media');
-   await page.locator('#btn-create').click({timeout:12000});
+   await clickControl('#btn-create');
    await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
-   await page.locator('#cc-ok').click({timeout:12000});
+   await clickControl('#cc-ok');
    await page.waitForFunction(async()=>{
      const {openLocalStore}=await import('./offline-api/local-store.mjs');
      const store=await openLocalStore();
@@ -114,6 +139,7 @@ async function main(){
      }finally{store.close();}
    },null,{timeout:35000,polling:500});
    mark('original character creation control committed its local document');
+   if(report.clickObstructions.length)throw Error('UI event handlers reached but normal click was obstructed');
  }catch(error){
    report.blocker=String(error.message).split('\n')[0].slice(0,200);
    process.exitCode=1;
