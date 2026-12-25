@@ -1,5 +1,6 @@
 """Synthetic-file tests; no game files or media are served."""
 import http.client
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,6 +78,52 @@ class LocalPreviewServerTest(unittest.TestCase):
 
     def test_non_loopback_host_denied(self):
         self.assertEqual(self.request(self.url.path, headers={"Host": "example.invalid"})[0], 403)
+
+
+    def test_runtime_check_reports_missing_without_serving(self):
+        result = subprocess.run([sys.executable, str(self.script), "--check-runtime"],
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("assets/manifest.json", result.stderr)
+        self.assertIn("assets/sprites/", result.stderr)
+
+    def test_runtime_check_uses_diagnostic_paths_without_reading_content(self):
+        (self.client / "assets/sprites").mkdir(parents=True)
+        (self.client / "assets/manifest.json").write_text("{}")
+        report = self.client.parent / "diagnostic.json"
+        report.write_text(json.dumps({"blockedLocalFetches": ["/coffee-surviors/assets/sprites/fixture.json"]}))
+        command = [sys.executable, str(self.script), "--check-runtime", "--diagnostic-report", str(report)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("assets/sprites/fixture.json", result.stderr)
+        (self.client / "assets/sprites/fixture.json").write_text("{}")
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no media read", result.stdout)
+        report.write_text(json.dumps({"blockedLocalFetches": ["/coffee-surviors/../outside.txt"]}))
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid diagnostic resource path", result.stderr)
+
+
+    def test_prepare_checks_resources_then_runs_existing_generator(self):
+        (self.client / "assets/sprites").mkdir(parents=True)
+        (self.client / "assets/manifest.json").write_text("{}")
+        (self.client.parent / "native-engine.mjs").write_text("export {};")
+        generator=self.script.with_name("prepare-offline-entry.py")
+        generator.write_text("from pathlib import Path\nimport sys\n"
+                             "assert sys.argv[1:] == ['--with-native-worker', '--with-regular-runs']\n"
+                             "Path(__file__).with_name('prepared').touch()\n")
+        proc=subprocess.Popen([sys.executable,str(self.script),"--prepare","--port","0"],
+                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        try:
+            self.assertIn("Checked",proc.stdout.readline())
+            self.assertTrue(proc.stdout.readline().startswith("Preview:"))
+            self.assertTrue(generator.with_name("prepared").exists())
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            proc.stdout.close()
 
 
 if __name__ == "__main__":
