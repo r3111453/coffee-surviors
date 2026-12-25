@@ -37,8 +37,8 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
   if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
   store ??= await openLocalStore({name});
-  async function change(fn) {
-    for (let i=0;i<8;i++) {
+  async function change(fn,{retry=true}={}) {
+    for (let i=0;i<(retry?8:1);i++) {
       const record = await store.read(PROFILE);
       const outcome = await fn(record?.value);
       if (!outcome.next) return outcome.reply;
@@ -118,9 +118,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
       });
     }
-    // Opt-in adapter for existing deterministic native operations only.
+    // Opt-in adapter for a limited set of existing native operations.
     if(action==='op'&&method==='POST'&&nativeOperation){
-      const allowed=new Set(['buy','sell','discard']);
+      const allowed=new Set(['buy','sell','discard','refine']);
       if(!allowed.has(b.op))fail(501,'offlineUnsupported',{action:'op/'+String(b.op)});
       if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
       const signature=await digest('native-op:'+canonical(b));
@@ -144,7 +144,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const {doc:ignored,...extra}=outcome;
         const reply={...extra,...profileReply(next)};
         return {next:{...next,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
-      });
+      },{retry:b.op!=='refine'});
     }
     if(action==='logout'&&method==='POST')return change(async old=>{
       await authorized(old,token);return {next:{...old,session:null},reply:{ok:true}};

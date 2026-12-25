@@ -67,4 +67,10 @@ commits the returned document with an atomic revision and write receipt. Repeate
 write IDs return the original receipt, conflicting IDs are rejected, and failures
 do not change the save. All other operation types remain unsupported. This is not
 a complete game-state authority: ordinary preview document writes are still generic,
-and combat, environment-specific refining, and multiplayer remain unimplemented.
+and combat and multiplayer remain unimplemented.
+
+Refining now uses the original native refine operation and repository default/patch
+rate configuration. It does not accept caller overrides or attempt to reproduce
+server-specific database admin changes. A failed refinement is a committed game
+outcome (as in the existing engine); rejected operations do not commit. On a
+concurrent storage conflict, a random refine operation is not automatically rerolled.
