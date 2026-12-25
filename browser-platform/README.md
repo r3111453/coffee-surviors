@@ -96,3 +96,18 @@ the browser; IndexedDB can be cleared. The previous snapshot is only one local
 recovery point and is not a substitute for external backups. The document shape
 is validated but its game-state semantics are not; this is not an import
 mechanism for unverified remote accounts. No new gameplay UI is provided.
+
+## Standalone backup manager
+
+Serve `browser-platform/backup-manager.html` from the same origin as the local
+API preview, including a project subpath. It uses the existing default IndexedDB
+database, and never loads game media or transmits requests to a server. Close
+other gameplay tabs first: logging in here replaces the current local session.
+There is no account registration on this page. Log in using an existing local
+preview profile; export the current document or the last pre-restore snapshot,
+or select a portable JSON backup up to 64 MiB. Import requires deliberate
+confirmation against the displayed revision. Refresh after a revision conflict
+and review the current version before confirming again. The page is a separate
+utility, not a playable game or a deployed GitHub Pages site. The regression
+runner serves it at a simulated repository subpath and exercises actual browser
+downloads and file input with synthetic data.
