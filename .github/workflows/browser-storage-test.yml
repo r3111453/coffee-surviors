@@ -1,0 +1,24 @@
+name: Browser storage regression
+on:
+  push:
+    branches: [browser-storage-foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  indexeddb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          sparse-checkout: |
+            browser-platform
+            tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/run-storage-browser.cjs

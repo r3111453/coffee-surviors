@@ -1,0 +1,51 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Browser persistence test</title>
+<pre id="result">Running…</pre>
+<script type="module">
+import {openLocalStore, RevisionConflict} from '../browser-platform/local-store.mjs';
+const result = document.querySelector('#result');
+const checks = [];
+function assert(name, condition) {
+  if (!condition) throw new Error(name);
+  checks.push(name);
+}
+async function rejects(action, predicate) {
+  try { await action(); } catch (e) { return predicate(e); }
+  return false;
+}
+try {
+  const name = 'storage-test-' + crypto.randomUUID();
+  let store = await openLocalStore({name});
+  assert('missing document', await store.read('a') === null);
+  const first = await store.write('a', 0, {score: 1}, 'request-1');
+  assert('initial revision', first.revision === 1);
+  const second = await store.write('a', 1, {score: 2}, 'request-2');
+  assert('next revision', second.revision === 2);
+  assert('idempotent replay', (await store.write('a', 0, {score: 1}, 'request-1')).revision === 1);
+  assert('different replay rejected', await rejects(() => store.write('a', 0, {score: 99}, 'request-1'), e => /reused/.test(e.message)));
+  assert('stale revision rejected', await rejects(() => store.write('a', 1, {}, 'request-3'), e => e instanceof RevisionConflict && e.actual === 2));
+  assert('bad JSON rejected', await rejects(() => store.write('a', 2, {value: Infinity}), e => e instanceof TypeError));
+  const competing = await openLocalStore({name});
+  const writes = await Promise.allSettled([
+    store.write('a', 2, {score: 3}, 'request-3'),
+    competing.write('a', 2, {score: 4}, 'request-4')
+  ]);
+  assert('atomic competing connections', writes.filter(x => x.status === 'fulfilled').length === 1 &&
+    writes.filter(x => x.status === 'rejected' && x.reason instanceof RevisionConflict).length === 1);
+  const before = await store.read('a');
+  const backup = await store.exportDocument('a');
+  store.close(); competing.close();
+  store = await openLocalStore({name});
+  assert('persistence after reopening', JSON.stringify(await store.read('a')) === JSON.stringify(before));
+  const imported = await store.importDocument('b', backup);
+  assert('backup round trip', JSON.stringify(imported.value) === JSON.stringify(before.value));
+  assert('import conflict protects existing profile', await rejects(() => store.importDocument('b', backup), e => e instanceof RevisionConflict));
+  assert('invalid backup rejected', await rejects(() => store.importDocument('c', '{}'), e => /Unsupported/.test(e.message)));
+  store.close();
+  indexedDB.deleteDatabase(name);
+  result.textContent = JSON.stringify({passed: checks.length, checks}, null, 2);
+  result.dataset.status = 'passed';
+} catch (error) {
+  result.textContent = String(error.stack ?? error);
+  result.dataset.status = 'failed';
+}
+</script></html>
