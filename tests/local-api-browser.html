@@ -93,6 +93,62 @@ try{
  const reopened=await send('local-backup','GET',undefined,localToken);
  check('restored document survives reopen and session stays valid',reopened.status===200&&reopened.body.sourceRev===5&&JSON.stringify(reopened.body.doc)===JSON.stringify(exported.body.doc));
  check('previous snapshot survives reopen',(await send('local-backup-previous','GET',undefined,localToken)).body.sourceRev===4);
+ // An explicitly supplied lifecycle adapter exercises only synthetic documents.
+ restore();api.close();
+ let opens=0,settles=0,releaseRun,enteredRun;
+ const runGate=new Promise(resolve=>{releaseRun=resolve;});
+ const runEntered=new Promise(resolve=>{enteredRun=resolve;});
+ api=await createLocalApi({name,runLifecycle:{
+   open:async({doc,request,id})=>{
+     opens++;
+     if(request.reject)throw Error('synthetic rejection');
+     return {doc:request.change?{...doc,opened:'true'}:doc,context:{snapshot:'fixed'},reply:{sample:id}};
+   },
+   settle:async({doc,request,context,id})=>{
+     settles++;
+     if(request.reject)throw Error('synthetic rejection');
+     if(request.key==='run-race-01'){enteredRun();await runGate;}
+     return {doc:{...doc,settled:JSON.stringify(context.snapshot)},reply:{sample:id}};
+   }
+ }});
+ restore=installLocalFetch(api);
+ check('unknown run cannot be settled',(await send('op','POST',{op:'loot',key:'missing-run'},localToken)).status===403);
+ const rejectedOpen=await send('run','POST',{key:'rejected-run',reject:true},localToken);
+ check('rejected open creates no run',rejectedOpen.status===400&&(await send('op','POST',{op:'runstate',key:'rejected-run'},localToken)).status===404);
+ const start={key:'fixture-run-01',change:true};
+ const opened=await send('run','POST',start,localToken);
+ check('open commits document and identity atomically',opened.status===200&&opened.body.rev===6&&typeof opened.body.run==='string');
+ const openReplay=await send('run','POST',start,localToken);
+ check('same open replays identity without executing adapter',openReplay.body.run===opened.body.run&&opens===2);
+ check('altered open request rejected',(await send('run','POST',{...start,change:false},localToken)).status===409);
+ check('run state open',(await send('op','POST',{op:'runstate',key:start.key},localToken)).body.s==='open');
+ const failure=await send('op','POST',{op:'loot',key:start.key,reject:true},localToken);
+ check('failed settlement leaves run open',failure.status===400&&(await send('save','GET',undefined,localToken)).body.rev===6&&(await send('op','POST',{op:'runstate',key:start.key},localToken)).body.s==='open');
+ const settleRequest={op:'loot',key:start.key,context:{snapshot:'caller'}};
+ const settled=await send('op','POST',settleRequest,localToken);
+ check('settlement uses stored context not caller context',settled.status===200&&settled.body.rev===7&&settled.body.doc.settled==='"fixed"');
+ check('run state done',(await send('op','POST',{op:'runstate',key:start.key},localToken)).body.s==='done');
+ const updated=await send('save','PUT',{rev:7,wid:'after-settle-01',patch:{after:'true'}},localToken);
+ check('ordinary save after settlement',updated.body.rev===8);
+ const settleReplay=await send('op','POST',settleRequest,localToken);
+ check('settlement replay returns receipt and latest document',settleReplay.status===200&&settleReplay.body.again===true&&settleReplay.body.rev===8&&settleReplay.body.doc.after==='true'&&settles===2);
+ check('altered settlement rejected',(await send('op','POST',{...settleRequest,other:true},localToken)).status===409);
+ const race=await send('run','POST',{key:'run-race-01'},localToken);
+ check('second run opens without changing document',race.status===200&&(await send('save','GET',undefined,localToken)).body.rev===8);
+ const pendingRun=send('op','POST',{op:'loot',key:'run-race-01'},localToken);
+ await runEntered;
+ let intervening;
+ try{intervening=await send('save','PUT',{rev:8,wid:'run-race-write',patch:{race:'true'}},localToken);}
+ finally{releaseRun();}
+ const lost=await pendingRun;
+ check('run settlement conflict not automatically retried',intervening.body.rev===9&&lost.status===409&&settles===3);
+ check('conflicting run remains open',(await send('op','POST',{op:'runstate',key:'run-race-01'},localToken)).body.s==='open');
+ const restoredDuringRun=await send('local-backup','POST',{rev:9,wid:'run-restore-01',confirmReplace:true,backup:exported.body},localToken);
+ check('restoring document invalidates pending run',restoredDuringRun.status===200&&restoredDuringRun.body.rev===10&&(await send('op','POST',{op:'loot',key:'run-race-01'},localToken)).status===403);
+ check('cancelled run cannot reopen under same key',(await send('run','POST',{key:'run-race-01'},localToken)).status===409);
+ check('completed run still cannot settle a second time',(await send('op','POST',settleRequest,localToken)).body.again===true&&settles===3);
+ restore();api.close();api=await createLocalApi({name,runLifecycle:{open:()=>{throw Error('must not run');},settle:()=>{throw Error('must not run');}}});restore=installLocalFetch(api);
+ check('run settlement receipt survives database reopen',(await send('op','POST',settleRequest,localToken)).body.again===true);
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
 finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
