@@ -2,16 +2,28 @@
 // Capture messaging before loading the original Node-oriented headless host.
 const reply = globalThis.postMessage.bind(globalThis);
 const attach = globalThis.addEventListener.bind(globalThis);
-// This preview is restricted to migration/validation and inventory operations.
+// The isolated worker can invoke existing inventory, migration and explicitly
+// configured solo settlement computations; it is not a run authority.
 // No network requests or live server calls are permitted from this worker.
 globalThis.fetch = async () => { throw new Error('Worker network fetch is disabled'); };
-const operations = new Set(['secondJobsMigrate','secondJobsValidate','buy','sell','discard','refine']);
+const operations = new Set(['secondJobsMigrate','secondJobsValidate','buy','sell','discard','refine','loot']);
 let used = false;
 attach('message', async ({data}) => {
   if (used) { reply({ok:false,error:'workerAlreadyUsed'}); return; }
   used = true;
   try {
     if (!data || !operations.has(data.body?.op)) throw new Error('unsupported');
+    // Settlement must be given an explicit local run snapshot by the host.
+    // Do not accept multiplayer pool settlement through this isolated worker.
+    if(data.body.op==='loot'){
+      const run=data.run;
+      if(!run||typeof run!=='object'||Array.isArray(run)||run.groupPool!==false||
+        typeof run.stage!=='string'||typeof run.character_id!=='string'||
+        !run.request||typeof run.request!=='object'||Array.isArray(run.request)||
+        Object.hasOwn(run.request,'party')||!Array.isArray(run.extra_monsters)||
+        !['dropRates','cardRates','equipmentRates'].every(key=>run[key]&&typeof run[key]==='object'&&!Array.isArray(run[key]))||
+        typeof run.rollSettlement!=='boolean')throw new Error('invalidRunSnapshot');
+    }
     await import('./native-worker-host.mjs');
     const engine = await import('./native-engine.mjs');
     if (data.talents !== undefined) engine.configureTalents(data.talents);
