@@ -334,7 +334,7 @@ async function main(){
      const requested=[];
      smoke.on('request',r=>requested.push(r.url()));
      await smoke.goto(origin);
-     const result=await smoke.evaluate(async({starter,charId})=>{
+     const result=await smoke.evaluate(async({starter,charId,charName})=>{
        const {enableOfflineApiPreview}=await import('/client/offline-api/offline-bootstrap.mjs');
        await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
        const credentials={name:'starter_smoke',password:'test-only-password'};
@@ -348,6 +348,7 @@ async function main(){
        const environment=await call('environment');
        const registered=await call('register','POST',{...credentials,doc:{}});
        const token=registered.token;
+       await call('name','POST',{char:charId,name:charName},token);
        const saved=await call('save','PUT',{rev:registered.rev,wid:'starter-smoke-save',doc:starter},token);
        const state=await call('save','GET',undefined,token);
        const start={key:'starter-smoke-run',stage:'prontera',char:charId,mult:1};
@@ -361,7 +362,7 @@ async function main(){
        return {environmentRevision:environment.revision,registered:registered.rev,saved:saved.rev,
          created:JSON.parse(state.doc['characters.v1'])[0].id,opened:typeof opened.run==='string',
          settled:settled.rev,replay:replay.again,final};
-     },{starter,charId:firstCharacter.id});
+     },{starter,charId:firstCharacter.id,charName:firstCharacter.name});
      assert.equal(result.registered,0);
      assert.equal(result.saved,1);
      assert.equal(result.created,firstCharacter.id);

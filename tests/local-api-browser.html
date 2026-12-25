@@ -24,6 +24,12 @@ try{
  const registered=await send('register','POST',{name:'sample',password:'test-only-password',doc:{}});
  const token=registered.body.token;
  check('local registration',registered.status===200&&registered.body.rev===0&&typeof token==='string');
+ check('name reservation requires session',(await send('name','POST',{char:'fixture-char-a',name:'Sample'})).status===401);
+ check('character name reserves locally before save',(await send('name','POST',{char:'fixture-char-a',name:'Sample'},token)).body.ok===true);
+ check('local duplicate name is rejected',(await send('name','POST',{char:'fixture-char-b',name:'SAMPLE'},token)).status===409);
+ check('local name rename frees previous reservation',(await send('name','POST',{char:'fixture-char-a',name:'Other'},token)).status===200&&(await send('name','POST',{char:'fixture-char-b',name:'sample'},token)).status===200);
+ check('repeated name reservation is idempotent and does not change document revision',(await send('name','POST',{char:'fixture-char-b',name:'sample'},token)).status===200&&(await send('save','GET',undefined,token)).body.rev===0);
+
  check('local heartbeat does not modify the account',(await send('presence','POST',{skillSeen:0},token)).body.ok===true&&(await send('save','GET',undefined,token)).body.rev===0);
  check('admin reset acknowledgement stays unsupported',(await send('presence','POST',{skillAck:1},token)).status===501);
  check('duplicate profile rejected',(await send('register','POST',{name:'sample',password:'test-only-password'})).status===409);

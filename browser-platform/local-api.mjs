@@ -119,6 +119,23 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         return {next,reply:{...profileReply(next),token:raw}};
       });
     }
+    // Local name reservation for the existing character-creation request.
+    // No server-wide name registry or multiplayer lookup is available.
+    if(action==='name'&&method==='POST'){
+      if(typeof b.name!=='string'||[...b.name].length<1||[...b.name].length>24||
+         typeof b.char!=='string'||!b.char||b.char.length>256)fail(400,'bad');
+      const normalized=b.name.normalize('NFC').toLowerCase();
+      return change(async old=>{
+        await authorized(old,token);
+        const names=old.names??[];
+        const current=names.find(entry=>entry.char===b.char);
+        if(names.some(entry=>entry.char!==b.char&&entry.normalized===normalized))fail(409,'nameTaken');
+        if(current?.normalized===normalized)return {reply:{ok:true}};
+        const nextNames=[...names.filter(entry=>entry.char!==b.char),{char:b.char,normalized}];
+        if(nextNames.length>300)fail(400,'bad',{field:'name.capacity'});
+        return {next:{...old,names:nextNames},reply:{ok:true}};
+      });
+    }
     if(action==='save'&&method==='GET') return profileReply(await authorized((await store.read(PROFILE))?.value,token));
     if(action==='save'&&method==='PUT'){
       // No battle results, reset, rewards or other authoritative mutations are emulated.
