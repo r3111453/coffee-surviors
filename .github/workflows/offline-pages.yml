@@ -49,6 +49,10 @@ jobs:
         run: python3 browser-platform/apply-pages-password-lock.py "$RUNNER_TEMP/pages-site"
       - name: Test password gate in isolated browser
         run: node tests/run-pages-password-lock.cjs
+      - name: Generate incremental offline cache
+        run: |
+          python3 browser-platform/apply-pages-cache.py "$RUNNER_TEMP/pages-site"
+          node --check "$RUNNER_TEMP/pages-site/sw.js"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/pages-site
