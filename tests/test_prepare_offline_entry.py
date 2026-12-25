@@ -77,7 +77,7 @@ class OfflineEntryTest(unittest.TestCase):
     def test_local_transport_copy_preserves_original(self):
         original = self.client / "build/main-fixture.js"
         source = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}\nconst splash="/splash/geffen.jpg", mask="/splash/geffen-mask.svg";export {};'
-        source += '\nlet $v=false;const $0=()=>$v, placeholder=0;class Fixture{async pickLobby(){if(this.picking||!this.net)return;}firstVisit(){for(const e of Pm){}}}'
+        source += '\nlet $v=false;const $0=()=>$v, placeholder=0;class Fixture{async pickLobby(){if(this.picking||!this.net)return;}firstVisit(){for(const e of Pm){}}}function watch(){!c&&!a.dev&&a.id!=="dev"&&Uc()&&(mu=new HG());}'
         original.write_text(source, encoding="utf-8")
         result = self.prepare("--with-local-client-transport")
         self.assertEqual(result.returncode, 0, result.stderr)

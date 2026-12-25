@@ -21,8 +21,16 @@ export function createSoloRunLifecycle({execute,now=Date.now}={}){
       // Restrict this experiment to existing ordinary runs with default options.
       // Do not silently substitute for special modes or unsupported rule settings.
       if(Object.hasOwn(request,'party')||!same(request.mult,1)||!same(request.speed,1)||!same(request.easy,false)||
-        !same(request.t3,0)||!same(request.sl,false)||!same(request.inc,false)||!same(request.skip,false))reject();
-      const accepted=new Set(['key','stage','char','mult','speed','easy','t3','sl','inc','skip']);
+        !same(request.t3,0)||!same(request.inc,false)||!same(request.skip,false))reject();
+      // A normal signed-in original client sends all three server-loot
+      // protocol flags and its build date. They are transport metadata,
+      // not permission to choose rewards or bypass native validation.
+      const flags=[request.sl,request.vd,request.sd];
+      if(!flags.every(v=>v===undefined||v===false)&&!flags.every(v=>v===true))reject();
+      if(request.bv!==undefined&&(typeof request.bv!=='string'||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(request.bv)||
+        !Number.isFinite(Date.parse(request.bv))))reject();
+      const accepted=new Set(['key','stage','char','mult','speed','easy','t3','sl','vd','sd','bv','inc','skip']);
       if(Object.keys(request).some(key=>!accepted.has(key)))reject();
       const stage=request.stage;
       const ceiling=Object.hasOwn(environment.stages,stage)?environment.stages[stage]:environment.difficulty;

@@ -267,6 +267,8 @@ async function main(){
        const badStage=await send('run','POST',{...open,stage:'missing-fixture-stage'},token);
        const party=await send('run','POST',{...open,party:'synthetic-lobby'},token);
        const difficulty=await send('run','POST',{...open,mult:2},token);
+       const wrongProtocol=await send('run','POST',{...open,sl:true,vd:true},token);
+       const wrongBuild=await send('run','POST',{...open,bv:'invalid'},token);
        const opened=await send('run','POST',open,token);
        const openAgain=await send('run','POST',open,token);
        const tooEarly=await send('op','POST',{...loot,secs:1000},token);
@@ -276,7 +278,7 @@ async function main(){
        const again=await send('op','POST',loot,token);
        const altered=await send('op','POST',{...loot,dr:{}},token);
        const read=await send('save','GET',undefined,token);
-       return {direct,alteredSettings,injectedTalents,noSnapshot,groupSnapshot,invalidMob,badChar,badStage,party,difficulty,opened,openAgain,tooEarly,tooMany,first,again,altered,read,engineCalls};
+       return {direct,alteredSettings,injectedTalents,noSnapshot,groupSnapshot,invalidMob,badChar,badStage,party,difficulty,wrongProtocol,wrongBuild,opened,openAgain,tooEarly,tooMany,first,again,altered,read,engineCalls};
      }finally{api.close();indexedDB.deleteDatabase(name);}
    },{lootDoc,loot,context,fixtureCardId:rules.cardDrops[mobId]});
    const lootBag=doc=>{
@@ -295,7 +297,7 @@ async function main(){
    checks.push('settlement worker rejects missing context and group context');
    assert.equal(settlement.invalidMob,'loot.monster');
    checks.push('existing native monster validation rejects invalid fixture');
-   for(const key of ['badChar','badStage','party','difficulty'])assert.equal(settlement[key].status,400,key);
+   for(const key of ['badChar','badStage','party','difficulty','wrongProtocol','wrongBuild'])assert.equal(settlement[key].status,400,key);
    checks.push('regular run adapter rejects unknown character/stage and unsupported options');
    assert.equal(settlement.opened.status,200);
    assert.deepEqual(settlement.opened.body.cap,context.cap);
@@ -351,7 +353,7 @@ async function main(){
        await call('name','POST',{char:charId,name:charName},token);
        const saved=await call('save','PUT',{rev:registered.rev,wid:'starter-smoke-save',doc:starter},token);
        const state=await call('save','GET',undefined,token);
-       const start={key:'starter-smoke-run',stage:'prontera',char:charId,mult:1};
+       const start={key:'starter-smoke-run',stage:'prontera',char:charId,mult:1,bv:'2026-12-01T18:20:30.000Z',sl:true,vd:true,sd:true};
        const opened=await call('run','POST',start,token);
        // Closing immediately (zero reported kills) exercises the existing
        // settlement transport; no battle simulation or reward data is invented.

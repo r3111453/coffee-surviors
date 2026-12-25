@@ -125,6 +125,7 @@ def replace(match):
             ('const $0=()=>$v,', 'const $0=()=>true,'),
             ('async pickLobby(){if(this.picking||!this.net)return;', 'async pickLobby(){if($0()||this.picking||!this.net)return;'),
             ('firstVisit(){for(const e of Pm)', 'firstVisit(){if($0())return;for(const e of Pm)'),
+            ('!c&&!a.dev&&a.id!=="dev"&&Uc()&&(mu=new HG', '!$0()&&!c&&!a.dev&&a.id!=="dev"&&Uc()&&(mu=new HG'),
         )
         for before, after in solo_patches:
             if source.count(before) != 1:

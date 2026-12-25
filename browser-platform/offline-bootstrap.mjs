@@ -9,7 +9,7 @@ export function createOfflineDiagnostics(limit=32) {
     record(event) {
       const kind=event.kind;
       if(!['local-api','external-fetch','external-write','websocket'].includes(kind))return;
-      const status=Number.isInteger(event.status)&&event.status>=500&&event.status<=599?event.status:0;
+      const status=Number.isInteger(event.status)&&event.status>=400&&event.status<=599?event.status:0;
       const method=kind==='local-api'&&['GET','POST','PUT','PATCH','DELETE','HEAD'].includes(event.method)?event.method:'';
       const action=kind==='local-api'&&typeof event.action==='string'&&/^[a-z][a-z0-9_-]{0,47}$/i.test(event.action)?event.action:kind==='local-api'?'[other]':'';
       const key=JSON.stringify({kind,status,method,action});

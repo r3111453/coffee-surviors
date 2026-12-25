@@ -98,6 +98,7 @@ async function previewStartupTest(browser,origin){
       const reg=await call('register','POST',{name:'previewuser',password:'fixture-password'});
       const token=reg.body.token;
       const save=await call('save','PUT',{rev:0,wid:'preview-save-01',doc:{synthetic:'123'}},token);
+      await call('save','GET');
       const unsupported=await call('fixture-unsupported');
       const remote=await fetch('https://offline.invalid/api/health');
       let redirectBlocked=false;
@@ -113,6 +114,7 @@ async function previewStartupTest(browser,origin){
     assert.deepEqual(outcome,{register:200,save:200,unsupported:501,remote:503,redirectBlocked:true,beaconDiscarded:true,websocketBlocked:true});
     assert.equal(diagnostics.events.find(e=>e.kind==='local-api'&&e.action==='fixture-unsupported').count,2);
     assert.equal(diagnostics.events.find(e=>e.action==='[other]').count,1);
+    assert.ok(diagnostics.events.some(e=>e.kind==='local-api'&&e.status===401&&e.action==='save'));
     assert.ok(diagnostics.events.some(e=>e.kind==='external-fetch'));
     assert.ok(diagnostics.events.some(e=>e.kind==='websocket'));
     assert.ok(!JSON.stringify(diagnostics).includes('fixture-secret'));

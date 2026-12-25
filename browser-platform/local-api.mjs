@@ -364,7 +364,7 @@ export function installLocalFetch(api,{target=globalThis,base=target.location.hr
         const req=new Request(input instanceof Request?input:url,init);
         const action=url.pathname.slice(prefix.length);
         const response=await api.handle(req,action);
-        if(response.status>=500)note({kind:'local-api',method:req.method,action,status:response.status});
+        if(response.status>=400)note({kind:'local-api',method:req.method,action,status:response.status});
         return response;
       }
     }
