@@ -180,6 +180,12 @@ async function main(){
    if(await page.locator('html').getAttribute('data-offline-startup')!=='module-loaded')
      throw Error('existing entry did not finish module import');
    mark('original entry module imported');
+   if(process.argv.includes('--expect-low-resource')){
+     const prefs=await page.evaluate(()=>JSON.parse(localStorage.getItem('ro-survivors:settings')??'{}'));
+     if(prefs.fpsCap!==true||prefs.fpsLimit!==30||prefs.resolution!=='low'||prefs.fxQuality!=='low'||prefs.weatherFx!==false||prefs.damageNumbers!==false||prefs.autoPause!==true||prefs.muteHidden!==true)
+       throw Error('Original game did not receive low-resource preferences');
+     mark('original 30 FPS / low graphics settings applied');
+   }
    await acknowledgeStartupNotice();
    if(!await page.locator('#sp-login').isVisible())await clickControl('[data-sp-tab="login"]');
    await page.locator('#sp-login [name=username]').fill('ui_smoke',{timeout:10000});

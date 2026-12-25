@@ -37,9 +37,14 @@ jobs:
         run: node tests/run-native-worker.cjs
       - name: Stage existing authorized client
         run: python3 browser-platform/stage-pages.py "$RUNNER_TEMP/pages-site"
+      - name: Apply low-resource defaults and test preference migration
+        run: |
+          python3 browser-platform/apply-pages-performance.py "$RUNNER_TEMP/pages-site"
+          python3 -m unittest discover -s tests -p test_pages_performance.py
+          node --test tests/test-pages-performance.mjs
       - name: Require original UI login, character creation and ordinary stage entry
         timeout-minutes: 6
-        run: node tests/run-client-entry-smoke.cjs --pages "$RUNNER_TEMP/pages-site"
+        run: node tests/run-client-entry-smoke.cjs --pages "$RUNNER_TEMP/pages-site" --expect-low-resource
       - name: Apply temporary password gate to published preview
         run: python3 browser-platform/apply-pages-password-lock.py "$RUNNER_TEMP/pages-site"
       - name: Test password gate in isolated browser
