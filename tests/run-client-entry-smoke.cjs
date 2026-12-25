@@ -230,16 +230,28 @@ async function main(){
    if(full){
      const start=page.locator('#btn-play');
      if(await start.isVisible())await clickControl('#btn-play');
-     // Use the existing creator UI test's normal first-stage navigation.
-     const captain=page.getByText('遠征隊長',{exact:true});
+     // Wait for the original town renderer, then use normal movement and NPC
+     // interaction. Clicking the captain can either show a prompt or directly
+     // open the expedition list after the character walks into range.
+     await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
+     await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
+     mark('original town entered');
+     const captain=page.locator('#lobby-labels .lobby-name.npc').filter({hasText:'遠征隊長'});
+     const firstStage=page.locator('#stg-list .stg-card').filter({hasText:'普隆德拉原野'});
+     const talk=page.getByRole('button',{name:/與隊長交談/});
      await captain.waitFor({timeout:25000});
-     const marker=await captain.boundingBox();
-     if(!marker)throw Error('First-stage entry marker not visible');
-     await page.mouse.click(marker.x+marker.width/2,marker.y+80);
-     await page.getByRole('button',{name:'與隊長交談 空格',exact:true}).click({timeout:20000});
-     await page.getByRole('button',{name:/普隆德拉原野/}).click({timeout:15000});
-     await page.getByRole('button',{name:'出發',exact:true}).click({timeout:15000});
+     if(!await firstStage.isVisible()&&!await talk.isVisible()){
+       const marker=await captain.boundingBox();
+       if(!marker)throw Error('First-stage entry marker not visible');
+       await page.mouse.click(marker.x+marker.width/2,marker.y+80);
+     }
+     await firstStage.or(talk).first().waitFor({state:'visible',timeout:25000});
+     if(!await firstStage.isVisible())await talk.click({timeout:10000});
+     await firstStage.click({timeout:15000});
+     mark('original first stage selected');
+     await clickControl('#stg-go');
      await page.getByRole('button',{name:'前往野外',exact:true}).click({timeout:15000});
+     mark('original solo difficulty confirmed');
      await page.locator('#hud').waitFor({state:'visible',timeout:25000});
      await page.waitForFunction(async()=>{
        const {openLocalStore}=await import('./offline-api/local-store.mjs');
@@ -256,7 +268,7 @@ async function main(){
  }finally{
    if(page)try{
      report.diagnostics=await page.evaluate(()=>globalThis.offlinePreviewDiagnostics?.()??null);
-     report.uiState=await page.evaluate(()=>Object.fromEntries(['splash','sp-play','sp-login','charselect','npc-dialog','loading'].map(id=>{
+     report.uiState=await page.evaluate(()=>Object.fromEntries(['splash','sp-play','sp-login','charselect','npc-dialog','loading','stages','hud','lobby-ui'].map(id=>{
        const node=document.getElementById(id);
        return [id,node?{hidden:node.classList.contains('hidden'),classes:[...node.classList].slice(0,8),
        disabled:node.matches(':disabled'),...(['sp-play','loading','npc-dialog'].includes(id)?{label:(id==='npc-dialog'?node.querySelector('#npc-name')?.textContent:node.innerText)?.trim().slice(0,120)}:{})}:null];

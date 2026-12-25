@@ -77,6 +77,7 @@ class OfflineEntryTest(unittest.TestCase):
     def test_local_transport_copy_preserves_original(self):
         original = self.client / "build/main-fixture.js"
         source = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}\nconst splash="/splash/geffen.jpg", mask="/splash/geffen-mask.svg";export {};'
+        source += '\nlet $v=false;const $0=()=>$v, placeholder=0;class Fixture{async pickLobby(){if(this.picking||!this.net)return;}firstVisit(){for(const e of Pm){}}}'
         original.write_text(source, encoding="utf-8")
         result = self.prepare("--with-local-client-transport")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -85,6 +86,9 @@ class OfflineEntryTest(unittest.TestCase):
         self.assertIn("function WR(){return globalThis.fetch.bind(globalThis)}", generated.read_text(encoding="utf-8"))
         self.assertIn('"./splash/geffen.jpg"', generated.read_text(encoding="utf-8"))
         self.assertIn('"./splash/geffen-mask.svg"', generated.read_text(encoding="utf-8"))
+        self.assertIn('const $0=()=>true,', generated.read_text(encoding="utf-8"))
+        self.assertIn('firstVisit(){if($0())return;', generated.read_text(encoding="utf-8"))
+        self.assertIn('async pickLobby(){if($0()||', generated.read_text(encoding="utf-8"))
         self.assertIn('await import("./build/main-fixture-offline.js")', self.preview.read_text(encoding="utf-8"))
 
     def test_unknown_local_transport_rejected(self):

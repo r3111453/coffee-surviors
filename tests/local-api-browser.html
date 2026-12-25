@@ -30,6 +30,10 @@ try{
  check('local name rename frees previous reservation',(await send('name','POST',{char:'fixture-char-a',name:'Other'},token)).status===200&&(await send('name','POST',{char:'fixture-char-b',name:'sample'},token)).status===200);
  check('repeated name reservation is idempotent and does not change document revision',(await send('name','POST',{char:'fixture-char-b',name:'sample'},token)).status===200&&(await send('save','GET',undefined,token)).body.rev===0);
 
+ check('local mailbox requires a session',(await send('mail')).status===401);
+ const inbox=await send('mail','GET',undefined,token);
+ check('local mailbox has no remote messages',inbox.status===200&&inbox.body.pending===0&&inbox.body.mail.length===0);
+ check('mail claims stay unsupported',(await send('mail/delete','POST',{id:1},token)).status===501);
  check('local admission requires a valid session',(await send('enter','POST',{})).status===401);
  check('local entry heartbeat and departure acknowledge without a revision change',
    (await send('enter','POST',{},token)).body.ok===true&&

@@ -75,6 +75,13 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     if(action==='environment'&&method==='GET'&&environmentSnapshot!==undefined)
       return structuredClone(environmentSnapshot);
     if(action==='lobbies'&&method==='GET') return {lobbies:[]};
+    // There is no network mailbox in this standalone profile. The existing
+    // mailbox screen may read an empty local inbox; attachments and claims
+    // remain unsupported rather than fabricating server rewards.
+    if(action==='mail'&&method==='GET'){
+      await authorized((await store.read(PROFILE))?.value,token);
+      return {mail:[],pending:0};
+    }
     // The existing server acknowledges these telemetry events without processing
     // them. Discard locally: never persist, transmit, or inspect their payload.
     if((action==='visit'||action==='crash')&&method==='POST')return {ok:true};

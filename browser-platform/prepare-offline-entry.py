@@ -119,6 +119,17 @@ def replace(match):
             raise SystemExit("Original API transport changed; review offline integration")
         module = module.removesuffix(".js") + "-offline.js"
         source = source.replace(transport, "function WR(){return globalThis.fetch.bind(globalThis)}", 1)
+        # Use the original city's built-in solo mode, and leave multiplayer
+        # chat onboarding/lobby selection out of this standalone deployment.
+        solo_patches = (
+            ('const $0=()=>$v,', 'const $0=()=>true,'),
+            ('async pickLobby(){if(this.picking||!this.net)return;', 'async pickLobby(){if($0()||this.picking||!this.net)return;'),
+            ('firstVisit(){for(const e of Pm)', 'firstVisit(){if($0())return;for(const e of Pm)'),
+        )
+        for before, after in solo_patches:
+            if source.count(before) != 1:
+                raise SystemExit("Original solo lobby integration changed; review offline build")
+            source = source.replace(before, after, 1)
         # Existing splash resources must resolve inside the repository subpath,
         # not the github.io host root. Only rewrite known static path literals.
         for asset in ("geffen.jpg", "geffen-mask.svg"):
