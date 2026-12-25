@@ -34,5 +34,11 @@ target = client / "offline-api"
 target.mkdir(exist_ok=True)
 for file in ("local-store.mjs", "local-api.mjs", "offline-bootstrap.mjs"):
     shutil.copyfile(root / "browser-platform" / file, target / file)
+# Keep the original online entry unchanged; mark only the offline preview.
+html, head_count = re.subn(r'(<head\\b[^>]*>)',
+    r'\1\n<meta name="robots" content="noindex, nofollow, noarchive">',
+    html, count=1, flags=re.IGNORECASE)
+if head_count != 1:
+    raise SystemExit("Missing HTML head; refusing to generate indexable preview")
 (client / "offline-api-preview.html").write_text(html, encoding="utf-8")
 print("Generated client/offline-api-preview.html (API preview, NOT a playable offline game)")
