@@ -317,6 +317,75 @@ async function main(){
    assert.equal(settlement.read.body.rev,2);
    assert.deepEqual(settlement.read.body.doc,settlement.first.body.doc);
    checks.push('settlement replay and conflicting intent never invoke engine twice');
+   // Full opt-in local API smoke path with a genuine existing creator fixture.
+   // Generate it by calling the checkout's existing test, not inventing a
+   // character, item, or stage. The web server still serves scripts only.
+   run('node',['scripts/test-starter-rules.mjs']);
+   const starterFixtures=JSON.parse(fs.readFileSync(path.join(root,'var/starter-projections.json'),'utf8'));
+   assert.ok(starterFixtures.length>0);
+   const starter=starterFixtures[0].after;
+   const firstCharacter=JSON.parse(starter['characters.v1'])[0];
+   // The checkout's test-starter-entry.py uses prontera for the first run.
+   assert.ok(Object.hasOwn(runContract.stages,'prontera'),'existing first stage must be supported');
+   const smokeContext=await browser.newContext();
+   try {
+     const smoke=await smokeContext.newPage();
+     const origin='http://127.0.0.1:'+server.address().port;
+     const requested=[];
+     smoke.on('request',r=>requested.push(r.url()));
+     await smoke.goto(origin);
+     const result=await smoke.evaluate(async({starter,charId})=>{
+       const {enableOfflineApiPreview}=await import('/client/offline-api/offline-bootstrap.mjs');
+       await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
+       const credentials={name:'starter_smoke',password:'test-only-password'};
+       async function call(action,method='GET',body,token){
+         const headers={'content-type':'application/json',...(token?{'x-session':token}:{})};
+         const response=await fetch('/api/'+action,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+         const data=await response.json();
+         if(!response.ok)throw Error(action+' '+response.status+' '+String(data.error)+' '+String(data.field??''));
+         return data;
+       }
+       const environment=await call('environment');
+       const registered=await call('register','POST',{...credentials,doc:{}});
+       const token=registered.token;
+       const saved=await call('save','PUT',{rev:registered.rev,wid:'starter-smoke-save',doc:starter},token);
+       const state=await call('save','GET',undefined,token);
+       const start={key:'starter-smoke-run',stage:'prontera',char:charId,mult:1};
+       const opened=await call('run','POST',start,token);
+       // Closing immediately (zero reported kills) exercises the existing
+       // settlement transport; no battle simulation or reward data is invented.
+       const report={op:'loot',key:start.key,secs:0,kills:{},dr:{}};
+       const settled=await call('op','POST',report,token);
+       const replay=await call('op','POST',report,token);
+       const final=await call('save','GET',undefined,token);
+       return {environmentRevision:environment.revision,registered:registered.rev,saved:saved.rev,
+         created:JSON.parse(state.doc['characters.v1'])[0].id,opened:typeof opened.run==='string',
+         settled:settled.rev,replay:replay.again,final};
+     },{starter,charId:firstCharacter.id});
+     assert.equal(result.registered,0);
+     assert.equal(result.saved,1);
+     assert.equal(result.created,firstCharacter.id);
+     assert.equal(result.opened,true);
+     assert.equal(result.settled,2);
+     assert.equal(result.replay,true);
+     assert.equal(result.final.rev,2);
+     // Reload the page and bootstrap again: a new login must retrieve the
+     // exact persisted account from the same browser origin.
+     await smoke.reload();
+     const reopened=await smoke.evaluate(async()=>{
+       const {enableOfflineApiPreview}=await import('/client/offline-api/offline-bootstrap.mjs');
+       await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
+       const response=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},
+         body:JSON.stringify({name:'starter_smoke',password:'test-only-password'})});
+       if(!response.ok)throw Error('reload login '+response.status);
+       return response.json();
+     });
+     assert.equal(reopened.rev,result.final.rev);
+     assert.deepEqual(reopened.doc,result.final.doc);
+     assert.ok(requested.every(url=>url===origin+'/'||url.startsWith(origin+'/client/')||url===origin+'/favicon.ico'),
+       'bootstrap smoke must not send HTTP API calls or load external resources');
+     checks.push('real bootstrap: registration, existing starter creation, first-stage opening, zero-kill settlement, replay and login after reload');
+   }finally{await smokeContext.close();}
    console.log(JSON.stringify({passed:checks.length,checks},null,2));
  }finally{try{if(browser)await browser.close();}finally{server.close();}}
 }
