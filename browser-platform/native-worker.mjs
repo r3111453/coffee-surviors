@@ -20,17 +20,24 @@ attach('message', async ({data}) => {
       if(!run||typeof run!=='object'||Array.isArray(run)||run.groupPool!==false||
         typeof run.stage!=='string'||typeof run.character_id!=='string'||
         !run.request||typeof run.request!=='object'||Array.isArray(run.request)||
-        Object.hasOwn(run.request,'party')||!Array.isArray(run.extra_monsters)||
-        !['dropRates','cardRates','equipmentRates'].every(key=>run[key]&&typeof run[key]==='object'&&!Array.isArray(run[key]))||
+        Object.hasOwn(run.request,'party')||
         typeof run.rollSettlement!=='boolean')throw new Error('invalidRunSnapshot');
     }
     await import('./native-worker-host.mjs');
     const engine = await import('./native-engine.mjs');
+    if(data.body.op==='loot'&&data.talents!==undefined)throw new Error('invalidRunSnapshot');
     if (data.talents !== undefined) engine.configureTalents(data.talents);
     // Refining uses the shipped environment's rates, never a caller-supplied override.
-    const run = data.body.op==='refine'
+    let run = data.body.op==='refine'
       ? {refineRates:(await import('./refine-settings.mjs')).default}
       : data.run ?? null;
+    if(data.body.op==='loot'){
+      const settings=(await import('./run-environment.mjs')).default;
+      // Environment overrides come from the checked-out repository, not the
+      // request snapshot. Database-admin changes are not available in this mode.
+      run={...run,extra_monsters:Object.hasOwn(settings.stageMonsters,run.stage)?settings.stageMonsters[run.stage]:[],
+        dropRates:settings.drops,cardRates:settings.cardRates,equipmentRates:settings.equipmentRates};
+    }
     const result = await engine.nativeTransaction(data.doc,data.body,run);
     reply({ok:true,result});
   } catch(error) {
