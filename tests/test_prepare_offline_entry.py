@@ -49,9 +49,12 @@ class OfflineEntryTest(unittest.TestCase):
         self.assertEqual(self.index.read_text(encoding="utf-8"), ORIGINAL)
         html = self.preview.read_text(encoding="utf-8")
         self.assertIn(ROBOTS, html)
-        self.assertIn('from "./offline-api/offline-bootstrap.mjs"', html)
+        self.assertIn('await import("./offline-api/offline-bootstrap.mjs")', html)
         self.assertIn('nativeWorker:false,regularRuns:false', html)
         self.assertIn('await import("./build/main-fixture.js")', html)
+        self.assertIn('root.dataset.offlineStartup = "module-loaded"', html)
+        self.assertIn('root.dataset.offlineStartup = "failed"', html)
+        self.assertIn('backup.href = "./offline-api/backup-manager.html"', html)
         self.assertNotIn(ENTRY, html)
         self.assertEqual({p.name for p in self.output.iterdir()}, set(UTILITIES))
         for name in UTILITIES:

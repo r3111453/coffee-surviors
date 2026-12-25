@@ -12,6 +12,9 @@ const files = new Map([
   ['/browser-platform/local-store.mjs', 'text/javascript; charset=utf-8'],
   ['/browser-platform/local-api.mjs', 'text/javascript; charset=utf-8'],
   ['/tests/local-api-browser.html', 'text/html; charset=utf-8'],
+  ['/offline-api-preview.html', 'text/html; charset=utf-8'],
+  ['/build/main-fixture.js', 'text/javascript; charset=utf-8'],
+  ['/offline-api/offline-bootstrap.mjs', 'text/javascript; charset=utf-8'],
   ['/offline-api/backup-manager.html', 'text/html; charset=utf-8'],
   ['/offline-api/backup-manager.mjs', 'text/javascript; charset=utf-8'],
   ['/offline-api/local-store.mjs', 'text/javascript; charset=utf-8'],
@@ -22,6 +25,11 @@ function prepareFixture(fixture) {
   fs.mkdirSync(client); fs.mkdirSync(platform);
   fs.writeFileSync(path.join(client,'index.html'),
     '<!doctype html><html><head></head><body><script type="module" crossorigin src="./build/main-fixture.js"></script></body></html>');
+  fs.mkdirSync(path.join(client,'build'));
+  fs.writeFileSync(path.join(client,'build','main-fixture.js'),
+    'const response = await fetch("./api/health");\n' +
+    'if (!response.ok || (await response.json()).database !== "IndexedDB") throw new Error("Fixture boot failed");\n' +
+    'document.body.dataset.fixtureLoaded = "yes";\n');
   for(const name of ['prepare-offline-entry.py','local-store.mjs','local-api.mjs','offline-bootstrap.mjs','backup-manager.html','backup-manager.mjs']){
     fs.copyFileSync(path.join(root,'browser-platform',name),path.join(platform,name));
   }
@@ -34,7 +42,7 @@ async function main() {
     const type = files.get(relative);
     if (!type) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, {'Content-Type': type});
-    const base=relative.startsWith('/offline-api/')?path.join(fixture,'client'):root;
+    const base=(relative.startsWith('/offline-api/')||relative==='/offline-api-preview.html'||relative==='/build/main-fixture.js')?path.join(fixture,'client'):root;
     fs.createReadStream(path.join(base, relative.slice(1))).pipe(res);
   });
   let browser;
@@ -53,11 +61,69 @@ async function main() {
       console.log(test + ': ' + await result.innerText());
       if (await result.getAttribute('data-status') !== 'passed') throw new Error(test + ' failed');
     }
+    await previewStartupTest(browser,'http://127.0.0.1:'+server.address().port);
     await backupManagerTest(browser,'http://127.0.0.1:'+server.address().port);
   } finally {
     try { if (browser) await browser.close(); } finally { server.close(); fs.rmSync(fixture,{recursive:true,force:true}); }
   }
 }
+// Exercise the generated entry itself, never the original game or media.
+async function previewStartupTest(browser,origin){
+  const url=origin+'/coffee-surviors/offline-api-preview.html';
+  const context=await browser.newContext();
+  const page=await context.newPage(),checks=[],network=[];
+  page.on('request',request=>network.push(request.url()));
+  const loaded=()=>page.waitForSelector('html[data-offline-startup="module-loaded"] body[data-fixture-loaded="yes"]',{state:'attached'});
+  const failed=()=>page.waitForSelector('html[data-offline-startup="failed"] #offline-startup-error');
+  try {
+    await page.goto(url); await loaded();
+    checks.push('generated preview initializes storage before importing the fixture client');
+    const result=await page.evaluate(async()=>{
+      const call=async(action,method='GET',body,token)=>{
+        const response=await fetch('./api/'+action,{method,
+          headers:{'content-type':'application/json',...(token?{'x-session':token}:{})},
+          ...(body===undefined?{}:{body:JSON.stringify(body)})});
+        return {status:response.status,body:await response.json()};
+      };
+      const reg=await call('register','POST',{name:'previewuser',password:'fixture-password'});
+      const token=reg.body.token;
+      const save=await call('save','PUT',{rev:0,wid:'preview-save-01',doc:{synthetic:'123'}},token);
+      const unsupported=await call('fixture-unsupported');
+      const remote=await fetch('https://offline.invalid/api/health');
+      let websocketBlocked=false;
+      try{new WebSocket('wss://offline.invalid/socket');}catch(e){websocketBlocked=e.name==='NotSupportedError';}
+      return {register:reg.status,save:save.status,unsupported:unsupported.status,remote:remote.status,websocketBlocked};
+    });
+    assert.deepEqual(result,{register:200,save:200,unsupported:501,remote:503,websocketBlocked:true});
+    checks.push('register and save through the actual installed local fetch; no remote fetch or socket');
+    // A broken client module must not silently remove existing storage.
+    await page.route('**/build/main-fixture.js',route=>route.abort());
+    await page.reload();await failed();
+    assert.match(await page.locator('#offline-startup-error').innerText(),/無法載入客戶端模組/);
+    assert.equal(await page.locator('#offline-startup-error a').getAttribute('href'),'./offline-api/backup-manager.html');
+    checks.push('broken client import shows retry and backup actions');
+    await page.unroute('**/build/main-fixture.js');
+    await page.getByRole('button',{name:'重新載入'}).click();await loaded();
+    const reopened=await page.evaluate(async()=>{
+      const signIn=await fetch('./api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'previewuser',password:'fixture-password'})});
+      if(!signIn.ok)throw Error('Login after reload failed');
+      const {token}=await signIn.json();
+      const save=await fetch('./api/save',{headers:{'x-session':token}});
+      return await save.json();
+    });
+    assert.equal(reopened.rev,1);assert.deepEqual(reopened.doc,{synthetic:'123'});
+    checks.push('retry reloads the entry and preserves the earlier document');
+    assert.ok(network.every(url=>url.startsWith(origin+'/coffee-surviors/')&&!url.includes('/api/')||url===origin+'/favicon.ico'));
+    checks.push('no local API request escapes to HTTP server or remote origin');
+    await page.addInitScript(()=>Object.defineProperty(globalThis,'indexedDB',{value:undefined,configurable:true}));
+    await page.reload(); await failed();
+    assert.match(await page.locator('#offline-startup-error').innerText(),/無法開啟本機服務/);
+    assert.equal(await page.locator('body').getAttribute('data-fixture-loaded'),null);
+    checks.push('storage unavailable stops startup before client import');
+    console.log('offline-preview: '+JSON.stringify({passed:checks.length,checks},null,2));
+  }finally{await context.close();}
+}
+
 async function backupManagerTest(browser,origin){
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage(),checks=[],network=[];
