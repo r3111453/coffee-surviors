@@ -20,13 +20,17 @@ RUN_FIELDS = ("stageMonsters", "difficulty", "stages", "rewardRules", "drops", "
 PATCH_FIELDS = {"refine", "stageMonsters", "difficulty", "stages"}
 MAP_FIELDS = set(RUN_FIELDS) - {"difficulty"} | {"refine"}
 
-def read_environment_settings(root=ROOT):
+def read_environment_snapshot(root=ROOT):
     """Read literal defaults and supported repository patches without executing them."""
     tree = ast.parse((root / "scripts" / "environment.py").read_text("utf-8"))
     defaults = next(node for node in tree.body if isinstance(node, ast.Assign)
                     and any(isinstance(t, ast.Name) and t.id == "DEFAULT" for t in node.targets))
     settings = ast.literal_eval(defaults.value)
-    selected = {key: settings[key] for key in (*RUN_FIELDS, "refine")}
+    if not isinstance(settings, dict) or not all(key in settings for key in (*RUN_FIELDS, "refine")):
+        raise SystemExit("Invalid repository environment defaults")
+    # Preserve the existing literal settings, including empty/default fields.
+    # The original schema starts at revision 0; count effective patch updates.
+    revision = 0
     if not (root / "patches").is_dir():
         raise SystemExit("Missing repository environment patches")
     for patch in sorted((root / "patches").glob("*.py")):
@@ -44,14 +48,18 @@ def read_environment_settings(root=ROOT):
         unsupported = set(changes) - PATCH_FIELDS
         if unsupported:
             raise SystemExit("Unsupported environment patch fields; original validation required: " + ", ".join(sorted(unsupported)))
+        before = settings.copy()
         for key, value in changes.items():
             if key in MAP_FIELDS:
                 if not isinstance(value, dict) or any(not isinstance(k, str) for k in value):
                     raise SystemExit("Invalid patch mapping: " + key)
-                merged = {**selected[key], **value}
-                selected[key] = {k: v for k, v in merged.items() if v is not None}
+                merged = {**settings[key], **value}
+                settings[key] = {k: v for k, v in merged.items() if v is not None}
             else:
-                selected[key] = value
+                settings[key] = value
+        if settings != before:
+            revision += 1
+    selected = {key: settings[key] for key in (*RUN_FIELDS, "refine")}
     # Structural checks only; the original rule registry remains authoritative.
     for key in MAP_FIELDS:
         if not isinstance(selected[key], dict) or any(not isinstance(k, str) for k in selected[key]):
@@ -69,7 +77,18 @@ def read_environment_settings(root=ROOT):
     for stage, value in selected["stageMonsters"].items():
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise SystemExit("Invalid repository stage monster list")
-    return selected
+    # Match the existing read() envelope without querying or impersonating
+    # a live database. Only the checkout defaults and supported patches apply.
+    talent_versions = settings.pop("talentVersions", {})
+    if not isinstance(talent_versions, dict):
+        raise SystemExit("Invalid repository talent versions")
+    return {"revision": revision, "talentVersions": talent_versions, "settings": settings}
+
+
+def read_environment_settings(root=ROOT):
+    settings = read_environment_snapshot(root)["settings"]
+    return {key: settings[key] for key in (*RUN_FIELDS, "refine")}
+
 
 def read_refine_settings():
     return read_environment_settings()["refine"]
@@ -112,9 +131,11 @@ def prepare():
     host, n_navigator = re.subn(r'^Object\.defineProperty\(globalThis,\'navigator\'.*;\s*$', '', host, flags=re.M)
     if n_location != 1 or n_navigator != 1:
         raise SystemExit("Original host changed; review worker compatibility")
-    settings = read_environment_settings()
-    rates = settings.pop('refine')
+    snapshot = read_environment_snapshot()
+    settings = {key: snapshot["settings"][key] for key in RUN_FIELDS}
+    rates = snapshot["settings"]["refine"]
     OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "local-environment.mjs").write_text("export default " + json.dumps(snapshot, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "refine-settings.mjs").write_text("export default " + json.dumps(rates, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "regular-run-contract.mjs").write_text("export default " + json.dumps(read_regular_run_contract(), allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "run-environment.mjs").write_text("export default " + json.dumps(settings, allow_nan=False) + ";\n", encoding="utf-8")

@@ -14,6 +14,7 @@ async function send(action, method='GET', body, token, prefix='/api/'){
 }
 try{
  api=await createLocalApi({name}); restore=installLocalFetch(api);
+ check('environment without a supplied snapshot stays unsupported',(await send('environment')).status===501);
  check('health is explicitly preview only',(await send('health')).body.gameplay===false);
  check('unauthorized save',(await send('save')).status===401);
  check('visit telemetry is dropped before registration',(await send('visit','POST',{synthetic:'discard'})).body.ok===true);
@@ -187,6 +188,15 @@ try{
  check('pending journal remains visible with adapter disabled',(await send('local-runs','GET',undefined,localToken)).body.pending.some(r=>r.key==='cancel-reopen-01'));
  check('cancellation works with adapter disabled',(await send('local-run-cancel','POST',{key:'cancel-reopen-01',confirmCancel:true},localToken)).body.state==='cancelled');
  check('repeated cancellation is harmless',(await send('local-run-cancel','POST',{key:cancelKey,confirmCancel:true},localToken)).body.rev===10&&(await send('local-runs','GET',undefined,localToken)).body.pending.length===0);
+ restore();api.close();
+ const fixtureEnvironment={revision:2,talentVersions:{},settings:{synthetic:{flag:true}}};
+ api=await createLocalApi({name,environmentSnapshot:fixtureEnvironment});restore=installLocalFetch(api);
+ fixtureEnvironment.settings.synthetic.flag=false;
+ const env=await send('environment');
+ check('environment exposes only the supplied build snapshot',env.status===200&&env.body.revision===2&&env.body.settings.synthetic.flag===true);
+ check('environment mutation remains unsupported',(await send('environment','POST',{settings:{synthetic:{flag:false}}},localToken)).status===501);
+ check('environment read never changes account document',(await send('save','GET',undefined,localToken)).body.rev===10);
+
 
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}

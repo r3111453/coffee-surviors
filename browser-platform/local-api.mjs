@@ -35,10 +35,16 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, environmentSnapshot}={}) {
   if(runLifecycle!==undefined&&(!object(runLifecycle)||typeof runLifecycle.open!=='function'||typeof runLifecycle.settle!=='function'))throw new TypeError('Invalid run lifecycle adapter');
   if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
+  if(environmentSnapshot!==undefined){
+    if(!object(environmentSnapshot)||!Number.isSafeInteger(environmentSnapshot.revision)||
+      environmentSnapshot.revision<0||!object(environmentSnapshot.settings)||!object(environmentSnapshot.talentVersions))
+      throw new TypeError('Invalid local environment snapshot');
+    environmentSnapshot=structuredClone(environmentSnapshot);
+  }
   store ??= await openLocalStore({name});
   async function change(fn,{retry=true}={}) {
     for (let i=0;i<(retry?8:1);i++) {
@@ -58,6 +64,8 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
   };
   async function dispatch(method,action,b,token) {
     if(action==='health'&&method==='GET') return {ok:true,database:'IndexedDB',mode:'local-api-preview',gameplay:false};
+    if(action==='environment'&&method==='GET'&&environmentSnapshot!==undefined)
+      return structuredClone(environmentSnapshot);
     if(action==='lobbies'&&method==='GET') return {lobbies:[]};
     // The existing server acknowledges these telemetry events without processing
     // them. Discard locally: never persist, transmit, or inspect their payload.
