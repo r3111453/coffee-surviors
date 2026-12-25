@@ -1,0 +1,76 @@
+"""Stage the authorized existing client from this checkout for GitHub Pages.
+
+No new artwork, music, or gameplay is generated; no external asset source is
+consulted. The original online index is never copied to the output.
+"""
+import argparse
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+DIRS = ("app-icons", "assets", "build", "splash", "offline-api")
+FILES = ("app-manifest.json", "credits.html", "favicon.ico", "legal.html",
+         "rules.json", "status.json", "sw.js", "talents.html", "training.css",
+         "offline-api-preview.html")
+ROBOTS = '<meta name="robots" content="noindex, nofollow, noarchive">'
+
+
+def copy_checked(source, target, root):
+    if source.is_symlink() or not source.resolve().is_relative_to(root):
+        raise SystemExit("Unsafe staged source: " + str(source))
+    if source.is_dir():
+        target.mkdir()
+        for child in sorted(source.iterdir()):
+            if child.name.startswith("."):
+                continue
+            copy_checked(child, target / child.name, root)
+    elif source.is_file():
+        # LFS pointers are not valid browser files. Read only a small header of
+        # the checkout's existing file to detect incomplete materialization.
+        with source.open("rb") as stream:
+            if stream.read(43).startswith(b"version https://git-lfs.github.com/spec/v1"):
+                raise SystemExit("Git LFS object missing: " + str(source.relative_to(root)))
+        shutil.copyfile(source, target)
+        if target.suffix.lower() == ".html":
+            html = target.read_text(encoding="utf-8")
+            html, count = re.subn(r"(<head\b[^>]*>)",
+                                  lambda m: m.group(0) + "\n" + ROBOTS,
+                                  html, count=1, flags=re.I)
+            if not count:
+                raise SystemExit("HTML missing head: " + str(target.name))
+            target.write_text(html, encoding="utf-8")
+    else:
+        raise SystemExit("Missing staged source: " + str(source))
+
+
+def stage(client, output, root_helper):
+    client = client.resolve()
+    output = output.resolve()
+    if output.exists() or output.is_relative_to(client):
+        raise SystemExit("Choose a new output directory outside the original client")
+    missing = [name for name in (*DIRS, *FILES) if not (client / name).exists()]
+    if missing:
+        raise SystemExit("Missing prepared client files: " + ", ".join(missing))
+    output.mkdir(parents=True)
+    try:
+        for name in (*DIRS, *FILES):
+            copy_checked(client / name, output / name, client)
+        subprocess.run([sys.executable, str(root_helper), str(output)], check=True)
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
+    print("Staged existing authorized client; original index untouched")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    platform = Path(__file__).resolve().parent
+    stage(platform.parent / "client", args.output, platform / "prepare-pages-root.py")
+
+
+if __name__ == "__main__":
+    main()

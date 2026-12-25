@@ -5,7 +5,9 @@ const http=require('node:http');
 const path=require('node:path');
 const fs=require('node:fs');
 const {chromium}=require('playwright');
-const root=path.resolve(__dirname,'../client');
+const full=process.argv[2]==='--pages';
+const root=path.resolve(full?process.argv[3]:path.resolve(__dirname,'../client'));
+if(full&&!process.argv[3])throw Error('Staged Pages path required');
 const prefix='/coffee-surviors/';
 const entry='offline-api-preview.html';
 const allowed=relative=>relative===entry||relative==='training.css'||relative==='rules.json'||relative==='status.json'||
@@ -13,6 +15,20 @@ const allowed=relative=>relative===entry||relative==='training.css'||relative===
 const type=relative=>relative.endsWith('.html')?'text/html; charset=utf-8':
   relative.endsWith('.css')?'text/css; charset=utf-8':
   relative.endsWith('.json')?'application/json':'text/javascript; charset=utf-8';
+
+function safeFile(relative){
+ if(!relative||relative.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')))return false;
+ const file=path.join(root,relative);
+ return fs.existsSync(file)&&fs.statSync(file).isFile()&&fs.realpathSync(file).startsWith(root+path.sep);
+}
+const mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
+ '.gif':'image/gif','.svg':'image/svg+xml','.ico':'image/x-icon','.ogg':'audio/ogg',
+ '.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4','.woff2':'font/woff2',
+ '.woff':'font/woff','.wasm':'application/wasm','.webm':'video/webm','.mp4':'video/mp4'};
+function responseType(relative){
+ if(/\.(html|css|json|js|mjs)$/.test(relative))return type(relative);
+ return mime[path.extname(relative).toLowerCase()]??'application/octet-stream';
+}
 
 async function main(){
  const server=http.createServer((req,res)=>{
@@ -22,30 +38,30 @@ async function main(){
      res.writeHead(200,{'Content-Type':'text/html'});res.end('<!doctype html><title>Test account fixture</title>');return;
    }
    if(!url.pathname.startsWith(prefix)){res.writeHead(404);res.end();return;}
-   const rel=url.pathname.slice(prefix.length);
-   if(!allowed(rel)){res.writeHead(404);res.end();return;}
+   const rel=url.pathname===prefix?'index.html':decodeURIComponent(url.pathname.slice(prefix.length));
+   if(!(full?safeFile(rel):allowed(rel))){res.writeHead(404);res.end();return;}
    const file=path.join(root,rel);
    if(!fs.existsSync(file)||!fs.statSync(file).isFile()||!fs.realpathSync(file).startsWith(root+path.sep)){
      res.writeHead(404);res.end();return;
    }
-   res.writeHead(200,{'Content-Type':type(rel),'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow, noarchive'});
+   res.writeHead(200,{'Content-Type':responseType(rel),'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow, noarchive'});
    if(req.method==='HEAD'){res.end();return;}
    fs.createReadStream(file).pipe(res);
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  let browser;
- const report={scope:'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],clickObstructions:[],errors:[],diagnostics:null};
+ const report={scope:full?'staged authorized client UI; first-stage readiness':'asset-free original entry; not a playable game',stages:[],blocked:{},blockedLocalFetches:[],clickObstructions:[],errors:[],diagnostics:null};
  let page;
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
    browser=await chromium.launch({headless:true,args:['--mute-audio']});
-   const context=await browser.newContext({serviceWorkers:'block'});
+   const context=await browser.newContext({serviceWorkers:'block',locale:'zh-TW',viewport:{width:1480,height:1050}});
    const origin='http://127.0.0.1:'+server.address().port;
    await context.route('**/*',route=>{
      const request=route.request(),url=new URL(request.url());
-     const rel=url.pathname.startsWith(prefix)?url.pathname.slice(prefix.length):'';
-     if(url.origin===origin&&(rel==='qa-seed.html'||allowed(rel))&&
-       !['image','media','font'].includes(request.resourceType()))return route.continue();
+     const rel=url.pathname.startsWith(prefix)?decodeURIComponent(url.pathname.slice(prefix.length)):'';
+     if(url.origin===origin&&(rel==='qa-seed.html'||(full?safeFile(rel||'index.html'):allowed(rel)))&&
+       (full||!['image','media','font'].includes(request.resourceType())))return route.continue();
      const key=url.origin===origin?request.resourceType():'external';
      report.blocked[key]=(report.blocked[key]??0)+1;
      // Record only plain local resource path names, not queries, domains,
@@ -56,7 +72,7 @@ async function main(){
        report.blockedLocalFetches.length<24)report.blockedLocalFetches.push(url.pathname);
      return route.abort();
    });
-   await context.addInitScript(()=>{
+   if(!full)await context.addInitScript(()=>{
      // Do not instantiate playback or audio synthesis in this code-only check.
      const deny=()=>{throw new DOMException('Audio unavailable in asset-free diagnostic','NotSupportedError');};
      if(globalThis.AudioContext)globalThis.AudioContext=deny;
@@ -86,7 +102,7 @@ async function main(){
            target:describe(el),top:describe(hit),hitTarget:!!hit&&(hit===el||el.contains(hit))};
        });
        report.clickObstructions.push({selector,...info,fallback:false});
-       if(info.disabled||info.hitTarget)throw error;
+       if(full||info.disabled||info.hitTarget)throw error;
        await locator.dispatchEvent('click');
        report.clickObstructions.at(-1).fallback=true;
        console.log('DIAGNOSTIC DOM click only: '+selector);
@@ -106,7 +122,8 @@ async function main(){
      try{return (await store.read('local-profile')).value.session;}finally{store.close();}
    });
    mark('disposable profile created');
-   await page.goto(origin+prefix+entry,{waitUntil:'domcontentloaded',timeout:25000});
+   await page.goto(origin+prefix+(full?'':entry),{waitUntil:'domcontentloaded',timeout:30000});
+   if(full)await page.waitForURL(origin+prefix+entry,{timeout:15000});
    await page.waitForFunction(()=>['module-loaded','failed'].includes(document.documentElement.dataset.offlineStartup),null,{timeout:40000});
    if(await page.locator('html').getAttribute('data-offline-startup')!=='module-loaded')
      throw Error('existing entry did not finish module import');
@@ -125,7 +142,7 @@ async function main(){
    mark('original login controls authenticated through local API');
    await clickControl('#sp-play');
    await page.locator('#charselect').waitFor({state:'visible',timeout:20000});
-   mark('original character selection visible without serving media');
+   mark(full?'original character selection visible in staged Pages build':'original character selection visible without serving media');
    await clickControl('#btn-create');
    await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
    await clickControl('#cc-ok');
@@ -140,6 +157,28 @@ async function main(){
    },null,{timeout:35000,polling:500});
    mark('original character creation control committed its local document');
    if(report.clickObstructions.length)throw Error('UI event handlers reached but normal click was obstructed');
+   if(full){
+     const start=page.locator('#btn-play');
+     if(await start.isVisible())await clickControl('#btn-play');
+     // Use the existing creator UI test's normal first-stage navigation.
+     const captain=page.getByText('遠征隊長',{exact:true});
+     await captain.waitFor({timeout:25000});
+     const marker=await captain.boundingBox();
+     if(!marker)throw Error('First-stage entry marker not visible');
+     await page.mouse.click(marker.x+marker.width/2,marker.y+80);
+     await page.getByRole('button',{name:'與隊長交談 空格',exact:true}).click({timeout:20000});
+     await page.getByRole('button',{name:/普隆德拉原野/}).click({timeout:15000});
+     await page.getByRole('button',{name:'出發',exact:true}).click({timeout:15000});
+     await page.getByRole('button',{name:'前往野外',exact:true}).click({timeout:15000});
+     await page.locator('#hud').waitFor({state:'visible',timeout:25000});
+     await page.waitForFunction(async()=>{
+       const {openLocalStore}=await import('./offline-api/local-store.mjs');
+       const store=await openLocalStore();
+       try{return (await store.read('local-profile'))?.value?.runs?.some(run=>run.state==='open')===true;}
+       finally{store.close();}
+     },null,{timeout:15000});
+     mark('ordinary first stage opened through original interface and local journal');
+   }
  }catch(error){
    report.blocker=String(error.message).split('\n')[0].slice(0,200);
    process.exitCode=1;

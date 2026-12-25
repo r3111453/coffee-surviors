@@ -1,0 +1,58 @@
+name: Build and deploy offline Pages preview
+on:
+  push:
+    branches: [browser-storage-foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: coffee-offline-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          sparse-checkout: |
+            browser-platform
+            tests
+            scripts
+            patches
+            reference
+            admin
+            client
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare existing native engine
+        run: python3 scripts/prepare-client.py
+      - name: Prepare opt-in single-player entry
+        run: python3 browser-platform/prepare-offline-entry.py --with-native-worker --with-regular-runs
+      - name: Validate first-run native/API path
+        run: node tests/run-native-worker.cjs
+      - name: Stage existing authorized client
+        run: python3 browser-platform/stage-pages.py "$RUNNER_TEMP/pages-site"
+      - name: Require original UI login, character creation and ordinary stage entry
+        timeout-minutes: 6
+        run: node tests/run-client-entry-smoke.cjs --pages "$RUNNER_TEMP/pages-site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-site
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified static preview
+        id: deployment
+        uses: actions/deploy-pages@v4
