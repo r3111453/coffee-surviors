@@ -59,6 +59,17 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
   async function dispatch(method,action,b,token) {
     if(action==='health'&&method==='GET') return {ok:true,database:'IndexedDB',mode:'local-api-preview',gameplay:false};
     if(action==='lobbies'&&method==='GET') return {lobbies:[]};
+    // The existing server acknowledges these telemetry events without processing
+    // them. Discard locally: never persist, transmit, or inspect their payload.
+    if((action==='visit'||action==='crash')&&method==='POST')return {ok:true};
+    // A local profile needs no live presence service. Verify the session, but
+    // do not pretend to process administrator-issued skill reset acknowledgments.
+    if(action==='presence'&&method==='POST'){
+      await authorized((await store.read(PROFILE))?.value,token);
+      if(b.skillAck!==undefined&&b.skillAck!==null&&b.skillAck!==0)
+        fail(501,'offlineUnsupported',{action:'presence/skillAck'});
+      return {ok:true};
+    }
     if(action==='register'&&method==='POST'){
       credentials(b); const doc=validDoc(b.doc??{});
       if(Object.keys(doc).length) fail(501,'offlineUnsupported',{action:'register-import'});

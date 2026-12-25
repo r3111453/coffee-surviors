@@ -16,10 +16,15 @@ try{
  api=await createLocalApi({name}); restore=installLocalFetch(api);
  check('health is explicitly preview only',(await send('health')).body.gameplay===false);
  check('unauthorized save',(await send('save')).status===401);
+ check('visit telemetry is dropped before registration',(await send('visit','POST',{synthetic:'discard'})).body.ok===true);
+ check('crash telemetry is dropped before registration',(await send('crash','POST',{synthetic:'discard'})).body.ok===true);
+ check('presence still requires a local session',(await send('presence','POST',{})).status===401);
  check('register import is not silently accepted',(await send('register','POST',{name:'sample',password:'test-only-password',doc:{options:'{}'}})).status===501);
  const registered=await send('register','POST',{name:'sample',password:'test-only-password',doc:{}});
  const token=registered.body.token;
  check('local registration',registered.status===200&&registered.body.rev===0&&typeof token==='string');
+ check('local heartbeat does not modify the account',(await send('presence','POST',{skillSeen:0},token)).body.ok===true&&(await send('save','GET',undefined,token)).body.rev===0);
+ check('admin reset acknowledgement stays unsupported',(await send('presence','POST',{skillAck:1},token)).status===501);
  check('duplicate profile rejected',(await send('register','POST',{name:'sample',password:'test-only-password'})).status===409);
  check('invalid login rejected',(await send('login','POST',{name:'sample',password:'wrong-password'})).status===401);
  const save={rev:0,wid:'request01',patch:{options:'{"volume":0.5}'}};
