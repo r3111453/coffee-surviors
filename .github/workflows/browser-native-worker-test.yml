@@ -26,5 +26,6 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.58.2
       - run: npx playwright install --with-deps chromium
       - run: python scripts/prepare-client.py
+      - run: python tests/test-run-environment.py
       - run: python browser-platform/prepare-worker-engine.py
       - run: node tests/run-native-worker.cjs
