@@ -118,7 +118,12 @@ def replace(match):
         if source.count(transport) != 1:
             raise SystemExit("Original API transport changed; review offline integration")
         module = module.removesuffix(".js") + "-offline.js"
-        offline_bundle = (client / module, source.replace(transport, "function WR(){return globalThis.fetch.bind(globalThis)}", 1))
+        source = source.replace(transport, "function WR(){return globalThis.fetch.bind(globalThis)}", 1)
+        # Existing splash resources must resolve inside the repository subpath,
+        # not the github.io host root. Only rewrite known static path literals.
+        for asset in ("geffen.jpg", "geffen-mask.svg"):
+            source = source.replace(f'"/splash/{asset}"', f'"./splash/{asset}"')
+        offline_bundle = (client / module, source)
     # Catch bootstrap AND client module loading failures, including failed imports.
     # The online entry remains untouched; the status is for the preview only.
     return (

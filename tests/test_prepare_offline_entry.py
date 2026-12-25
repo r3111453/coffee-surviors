@@ -76,13 +76,15 @@ class OfflineEntryTest(unittest.TestCase):
 
     def test_local_transport_copy_preserves_original(self):
         original = self.client / "build/main-fixture.js"
-        source = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}\nexport {};'
+        source = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}\nconst splash="/splash/geffen.jpg", mask="/splash/geffen-mask.svg";export {};'
         original.write_text(source, encoding="utf-8")
         result = self.prepare("--with-local-client-transport")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(original.read_text(encoding="utf-8"), source)
         generated = self.client / "build/main-fixture-offline.js"
         self.assertIn("function WR(){return globalThis.fetch.bind(globalThis)}", generated.read_text(encoding="utf-8"))
+        self.assertIn('"./splash/geffen.jpg"', generated.read_text(encoding="utf-8"))
+        self.assertIn('"./splash/geffen-mask.svg"', generated.read_text(encoding="utf-8"))
         self.assertIn('await import("./build/main-fixture-offline.js")', self.preview.read_text(encoding="utf-8"))
 
     def test_unknown_local_transport_rejected(self):

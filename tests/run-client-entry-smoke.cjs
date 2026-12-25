@@ -55,7 +55,7 @@ async function main(){
  const mark=stage=>{report.stages.push(stage);console.log('ENTRY: '+stage);};
  try{
    browser=await chromium.launch({headless:true,args:['--mute-audio']});
-   const context=await browser.newContext({serviceWorkers:'block',locale:'zh-TW',viewport:{width:1480,height:1050}});
+   const context=await browser.newContext({serviceWorkers:'block',locale:'zh-TW',reducedMotion:'reduce',viewport:{width:1480,height:1050}});
    const origin='http://127.0.0.1:'+server.address().port;
    await context.route('**/*',route=>{
      const request=route.request(),url=new URL(request.url());
@@ -195,10 +195,17 @@ async function main(){
    mark('original login controls authenticated through local API');
    await acknowledgeStartupNotice();
    if(!await page.locator('#charselect').isVisible()){
+     let lastProgress='';
+     const progressTimer=setInterval(async()=>{
+       try{const label=(await page.locator('#sp-play span').textContent({timeout:1000}))?.trim();
+         if(label&&label!==lastProgress){lastProgress=label;console.log('ENTRY loading: '+label.slice(0,90));}
+       }catch{}
+     },5000);
      // Login can automatically invoke the splash's ready action. Don't click
      // its loading or retry state, and don't click after the splash is gone.
-     await page.waitForFunction(()=>document.querySelector('#charselect:not(.hidden)')||
-       document.querySelector('#sp-play.ready:not(:disabled)'),null,{timeout:40000});
+     try{await page.waitForFunction(()=>document.querySelector('#charselect:not(.hidden)')||
+       document.querySelector('#sp-play.ready:not(:disabled)'),null,{timeout:full?150000:40000});}
+     finally{clearInterval(progressTimer);}
      if(!await page.locator('#charselect').isVisible()&&await page.locator('#sp-play').isVisible()){
        await clickControl('#sp-play.ready');
        mark('original ready play button clicked');
