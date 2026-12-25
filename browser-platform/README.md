@@ -167,3 +167,27 @@ original server semantic validation. No live administrative database settings
 are accessible, and the generated difficulty, stage limit and reward rule
 fields are not yet applied by a real opening validator. The regular local
 preview still does not open or complete actual game runs.
+
+## Limited regular-run opening experiment
+
+After the original build preparation, run
+`python browser-platform/prepare-offline-entry.py --with-native-worker --with-regular-runs`
+to opt into the experimental lifecycle adapter. The default preview remains
+unchanged. The preparation script invokes the original server's pure
+`run_cap` function against the existing rule registry (without starting its
+server) and stages the capability output for ordinary runs. Story, season,
+arena, tower and jewel-reward stages are excluded. The browser adapter verifies
+the character exists, the stage is supported, and the request uses default
+solo options; unsupported options or custom reward-rule settings are rejected
+rather than silently changing them. It records the opening timestamp and a
+configuration fingerprint and validates basic timing/report constraints before
+calling the original native settlement Worker. The run journal handles atomic
+persistence and replay.
+
+This enables an experimental API path, not a complete or deployed playable
+game. The ordinary client may depend on other unimplemented endpoints,
+additional opening fields, save projection/growth, or progression handling.
+No battle simulation, assets, special modes, or progression are implemented
+by this adapter. The test serves JavaScript only, not game media or the game
+entry, and uses synthetic local documents. The generated runtime files are
+build output and are not committed or distributed by this workflow.

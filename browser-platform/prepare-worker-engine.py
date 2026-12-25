@@ -74,6 +74,29 @@ def read_environment_settings(root=ROOT):
 def read_refine_settings():
     return read_environment_settings()["refine"]
 
+def read_regular_run_contract(root=ROOT):
+    """Use the original server's capability function for a limited ordinary-run experiment."""
+    rules = json.loads((root / "client" / "rules.json").read_text("utf-8"))
+    rewards = json.loads((root / "admin" / "rewards.json").read_text("utf-8"))
+    jewel_stages = set(rewards["boss.emerald"]["stages"])
+    backend = ast.parse((root / "standalone.py").read_text("utf-8"))
+    function = next(n for n in backend.body if isinstance(n, ast.FunctionDef) and n.name == "run_cap")
+    # Run only the existing pure capability function from this checkout. No
+    # server startup, database connection, asset loading, or rule rewriting.
+    class Reject(Exception):
+        pass
+    namespace = {"RULES": rules, "math": math, "Reject": Reject}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "standalone.py:run_cap", "exec"), namespace)
+    cap = namespace["run_cap"]
+    stages = {}
+    for stage_id, stage in rules["stages"].items():
+        if stage_id == "endless" or stage_id in jewel_stages or any(stage.get(flag) for flag in ("story", "arena", "season")):
+            continue
+        stages[stage_id] = cap(stage_id, {})
+    if not stages:
+        raise SystemExit("No ordinary run capabilities found")
+    return {"stages": stages}
+
 def prepare():
     engine_path = ROOT / "native-engine.mjs"
     if not engine_path.is_file():
@@ -93,10 +116,11 @@ def prepare():
     rates = settings.pop('refine')
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "refine-settings.mjs").write_text("export default " + json.dumps(rates, allow_nan=False) + ";\n", encoding="utf-8")
+    (OUT / "regular-run-contract.mjs").write_text("export default " + json.dumps(read_regular_run_contract(), allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "run-environment.mjs").write_text("export default " + json.dumps(settings, allow_nan=False) + ";\n", encoding="utf-8")
     (OUT / "native-engine.mjs").write_text(native, encoding="utf-8")
     (OUT / "native-worker-host.mjs").write_text(host, encoding="utf-8")
-    for name in ("native-worker.mjs", "native-worker-client.mjs"):
+    for name in ("native-worker.mjs", "native-worker-client.mjs", "solo-run-adapter.mjs"):
         shutil.copyfile(PLATFORM / name, OUT / name)
     print("Prepared an isolated worker for existing native-engine.mjs; no assets copied")
 

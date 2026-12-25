@@ -11,7 +11,10 @@ import shutil
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--with-native-worker', action='store_true', help='Use generated native document migration worker')
+parser.add_argument('--with-regular-runs', action='store_true', help='Enable limited regular-run lifecycle experiment; requires native worker')
 args = parser.parse_args()
+if args.with_regular_runs and not args.with_native_worker:
+    parser.error('--with-regular-runs requires --with-native-worker')
 root = Path(__file__).resolve().parent.parent
 client = root / "client"
 html = (client / "index.html").read_text(encoding="utf-8")
@@ -19,7 +22,7 @@ pattern = r'<script\s+type="module"\s+crossorigin\s+src="(\./build/main-[^"]+\.j
 def replace(match):
     return ('<script type="module">\n'
             'import {enableOfflineApiPreview} from "./offline-api/offline-bootstrap.mjs";\n'
-            f'await enableOfflineApiPreview({{nativeWorker:{str(args.with_native_worker).lower()}}});\n'
+            f'await enableOfflineApiPreview({{nativeWorker:{str(args.with_native_worker).lower()},regularRuns:{str(args.with_regular_runs).lower()}}});\n'
             f'await import("{match.group(1)}");\n'
             '</script>')
 html, count = re.subn(pattern, replace, html)

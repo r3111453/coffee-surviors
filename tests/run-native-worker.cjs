@@ -224,8 +224,11 @@ async function main(){
    // It does not simulate server database settings or an opening validator.
    const envText=fs.readFileSync(path.join(root,'client/offline-api/run-environment.mjs'),'utf8');
    const env=JSON.parse(envText.replace(/^export default /,'').replace(/;\s*$/,''));
-   const context={stage:stageId,character_id:lootChar.id,request:{},extra_monsters:env.stageMonsters[stageId]??[],cap:{},dropRates:env.drops,cardRates:env.cardRates,equipmentRates:env.equipmentRates,groupPool:false,rollSettlement:true};
-   const loot={op:'loot',key:'qa-settlement-01',kills:{[mobId]:1},dr:{[mobId]:[0,1]}};
+   const contractText=fs.readFileSync(path.join(root,'client/offline-api/regular-run-contract.mjs'),'utf8');
+   const runContract=JSON.parse(contractText.replace(/^export default /,'').replace(/;\s*$/,''));
+   assert.ok(Object.hasOwn(runContract.stages,stageId),'fixture must be an ordinary supported stage');
+   const context={stage:stageId,character_id:lootChar.id,request:{},extra_monsters:env.stageMonsters[stageId]??[],cap:runContract.stages[stageId],dropRates:env.drops,cardRates:env.cardRates,equipmentRates:env.equipmentRates,groupPool:false,rollSettlement:true};
+   const loot={op:'loot',key:'qa-settlement-01',secs:1,kills:{[mobId]:1},dr:{[mobId]:[0,1]}};
    const nodeLoot=JSON.parse(run('node',['--import','data:text/javascript,'+encodeURIComponent('Math.random=()=>0.999999'),'scripts/native-ledger.mjs'],JSON.stringify({doc:lootDoc,body:loot,run:context})));
    assert.ok(nodeLoot.granted.cards.length>0,'existing fixture produces a card reward');
    const settlement=await page.evaluate(async({lootDoc,loot,context,fixtureCardId})=>{
@@ -241,17 +244,13 @@ async function main(){
      const noSnapshot=await rejected({doc:lootDoc,body:loot});
      const groupSnapshot=await rejected({doc:lootDoc,body:loot,run:{...context,groupPool:true}});
      const invalidMob=await rejected({doc:lootDoc,body:{...loot,kills:{'not-a-real-fixture-monster':1},dr:{}},run:context});
-     let engineCalls=0;
+     let engineCalls=0,clock=100000;
+     const {createSoloRunLifecycle}=await import('/client/offline-api/solo-run-adapter.mjs');
      const name='qa-native-settlement-'+crypto.randomUUID();
-     const api=await createLocalApi({name,runLifecycle:{
-       // Test-only opening: the stored context is supplied by the test fixture.
-       open:async()=>({context,reply:{}}),
-       settle:async({doc,request,context:stored})=>{
-         engineCalls++;
-         const result=await runNativeWorker({doc,body:request,run:stored},options);
-         return {doc:result.doc,reply:{granted:result.granted}};
-       }
-     }});
+     const api=await createLocalApi({name,runLifecycle:createSoloRunLifecycle({
+       now:()=>clock,
+       execute:payload=>{engineCalls++;return runNativeWorker(payload,options);}
+     })});
      const send=async(action,method,body,token)=>{
        const headers={'content-type':'application/json'};
        if(token)headers['x-session']=token;
@@ -263,12 +262,21 @@ async function main(){
        const token=reg.body.token;
        const seed=await send('save','PUT',{rev:0,wid:'qa-loot-seed',doc:lootDoc},token);
        if(seed.status!==200)throw Error('settlement fixture save failed');
-       const opened=await send('run','POST',{key:loot.key},token);
+       const open={key:loot.key,stage:context.stage,char:context.character_id};
+       const badChar=await send('run','POST',{...open,char:'missing-fixture-character'},token);
+       const badStage=await send('run','POST',{...open,stage:'missing-fixture-stage'},token);
+       const party=await send('run','POST',{...open,party:'synthetic-lobby'},token);
+       const difficulty=await send('run','POST',{...open,mult:2},token);
+       const opened=await send('run','POST',open,token);
+       const openAgain=await send('run','POST',open,token);
+       const tooEarly=await send('op','POST',{...loot,secs:1000},token);
+       const tooMany=await send('op','POST',{...loot,kills:{[Object.keys(loot.kills)[0]]:100000}},token);
+       clock+=2000;
        const first=await send('op','POST',loot,token);
        const again=await send('op','POST',loot,token);
        const altered=await send('op','POST',{...loot,dr:{}},token);
        const read=await send('save','GET',undefined,token);
-       return {direct,alteredSettings,injectedTalents,noSnapshot,groupSnapshot,invalidMob,opened,first,again,altered,read,engineCalls};
+       return {direct,alteredSettings,injectedTalents,noSnapshot,groupSnapshot,invalidMob,badChar,badStage,party,difficulty,opened,openAgain,tooEarly,tooMany,first,again,altered,read,engineCalls};
      }finally{api.close();indexedDB.deleteDatabase(name);}
    },{lootDoc,loot,context,fixtureCardId:rules.cardDrops[mobId]});
    const lootBag=doc=>{
@@ -287,7 +295,15 @@ async function main(){
    checks.push('settlement worker rejects missing context and group context');
    assert.equal(settlement.invalidMob,'loot.monster');
    checks.push('existing native monster validation rejects invalid fixture');
+   for(const key of ['badChar','badStage','party','difficulty'])assert.equal(settlement[key].status,400,key);
+   checks.push('regular run adapter rejects unknown character/stage and unsupported options');
    assert.equal(settlement.opened.status,200);
+   assert.deepEqual(settlement.opened.body.cap,context.cap);
+   assert.deepEqual(settlement.opened.body,settlement.openAgain.body);
+   checks.push('regular run opening uses existing server capability output and stable identity');
+   assert.equal(settlement.tooEarly.status,400);
+   assert.equal(settlement.tooMany.status,400);
+   checks.push('default speed timing and report size guards reject invalid settlements');
    assert.equal(settlement.first.status,200,JSON.stringify(settlement.first));
    assert.deepEqual(settlement.first.body.granted,nodeLoot.granted);
    assert.deepEqual(lootBag(settlement.first.body.doc),lootBag(nodeLoot.doc));
