@@ -155,6 +155,28 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
           receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
       });
     }
+    // Local recovery operations: inspect or abandon a pending journal entry.
+    // They work even if the optional adapter is unavailable after a reload.
+    // Cancelling never runs a callback or changes the document/revision.
+    if(action==='local-runs'&&method==='GET'){
+      const old=await authorized((await store.read(PROFILE))?.value,token);
+      return {pending:(old.runs??[]).filter(r=>r.state==='open').map(r=>({key:r.key,id:r.id}))};
+    }
+    if(action==='local-run-cancel'&&method==='POST'){
+      if(b.confirmCancel!==true)fail(400,'confirmationRequired');
+      if(typeof b.key!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.key))fail(400,'bad',{field:'run.key'});
+      return change(async old=>{
+        await authorized(old,token);
+        const records=old.runs??[];
+        const entry=records.find(r=>r.key===b.key);
+        if(!entry)fail(404,'run');
+        if(entry.state==='done')fail(409,'runAlreadyCompleted');
+        const reply={key:entry.key,state:'cancelled',rev:old.rev};
+        if(entry.state==='cancelled')return {reply};
+        if(entry.state!=='open')fail(409,'intent');
+        return {next:{...old,runs:records.map(r=>r.key===entry.key?{...r,state:'cancelled'}:r)},reply};
+      });
+    }
     // Optional lifecycle journal. The caller must supply trusted rule adapters;
     // the default preview never opens or settles a game run.
     if(runLifecycle&&action==='run'&&method==='POST'){

@@ -149,6 +149,40 @@ try{
  check('completed run still cannot settle a second time',(await send('op','POST',settleRequest,localToken)).body.again===true&&settles===3);
  restore();api.close();api=await createLocalApi({name,runLifecycle:{open:()=>{throw Error('must not run');},settle:()=>{throw Error('must not run');}}});restore=installLocalFetch(api);
  check('run settlement receipt survives database reopen',(await send('op','POST',settleRequest,localToken)).body.again===true);
+ // Recover interrupted journal entries without reenabling the rules adapter.
+ restore();api.close();
+ let recoveryCalls=0, releaseCancel, enterCancel;
+ const cancelGate=new Promise(resolve=>{releaseCancel=resolve;});
+ const cancelEntered=new Promise(resolve=>{enterCancel=resolve;});
+ api=await createLocalApi({name,runLifecycle:{
+   open:async()=>({context:{synthetic:'private context'},reply:{ok:true}}),
+   settle:async({doc})=>{recoveryCalls++;enterCancel();await cancelGate;return {doc:{...doc,late:'true'},reply:{ok:true}};}
+ }});
+ restore=installLocalFetch(api);
+ const cancelKey='cancel-race-01';
+ const interrupted=await send('run','POST',{key:cancelKey},localToken);
+ check('interrupted journal is listed without document or context',(await send('local-runs','GET',undefined,localToken)).body.pending.some(r=>r.key===cancelKey&&r.id===interrupted.body.run&&Object.keys(r).length===2));
+ check('pending list requires session',(await send('local-runs')).status===401);
+ check('cancel requires explicit confirmation',(await send('local-run-cancel','POST',{key:cancelKey},localToken)).status===400);
+ check('cancel requires session',(await send('local-run-cancel','POST',{key:cancelKey,confirmCancel:true})).status===401);
+ check('completed operation cannot be cancelled',(await send('local-run-cancel','POST',{key:start.key,confirmCancel:true},localToken)).status===409);
+ const inFlight=send('op','POST',{op:'loot',key:cancelKey},localToken);
+ await cancelEntered;
+ let cancelled;
+ try{cancelled=await send('local-run-cancel','POST',{key:cancelKey,confirmCancel:true},localToken);}
+ finally{releaseCancel();}
+ const obsolete=await inFlight;
+ check('cancel invalidates in-flight settlement atomically',cancelled.status===200&&cancelled.body.rev===10&&obsolete.status===409&&recoveryCalls===1);
+ const afterCancel=await send('save','GET',undefined,localToken);
+ check('cancelling leaves document and revision unchanged',afterCancel.body.rev===10&&!Object.hasOwn(afterCancel.body.doc,'late'));
+ check('cancelled key cannot be settled or reopened',(await send('op','POST',{op:'loot',key:cancelKey},localToken)).status===403&&(await send('run','POST',{key:cancelKey},localToken)).status===409);
+ const later=await send('run','POST',{key:'cancel-reopen-01'},localToken);
+ check('new independent journal can open after cancellation',later.status===200);
+ restore();api.close();api=await createLocalApi({name});restore=installLocalFetch(api);
+ check('pending journal remains visible with adapter disabled',(await send('local-runs','GET',undefined,localToken)).body.pending.some(r=>r.key==='cancel-reopen-01'));
+ check('cancellation works with adapter disabled',(await send('local-run-cancel','POST',{key:'cancel-reopen-01',confirmCancel:true},localToken)).body.state==='cancelled');
+ check('repeated cancellation is harmless',(await send('local-run-cancel','POST',{key:cancelKey,confirmCancel:true},localToken)).body.rev===10&&(await send('local-runs','GET',undefined,localToken)).body.pending.length===0);
+
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
 finally{restore?.();api?.close();indexedDB.deleteDatabase(name);}
