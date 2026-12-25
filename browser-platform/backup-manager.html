@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>本機存檔管理</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif}
+body{margin:0;padding:24px;max-width:760px;margin-inline:auto}
+h1{font-size:1.75rem;margin:0 0 12px}h2{font-size:1.15rem}
+section,form{border:1px solid GrayText;border-radius:12px;padding:20px;margin:20px 0}
+label{display:block;margin:12px 0 4px}input:not([type=checkbox]),button{font:inherit;padding:8px;max-width:100%;box-sizing:border-box}
+input:not([type=checkbox]):not([type=file]){width:100%}
+button{cursor:pointer;border:1px solid GrayText;border-radius:6px;margin:8px 6px 0 0}button:disabled{cursor:default;opacity:.6}
+#status{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.6em}
+small{display:block} [hidden]{display:none!important}
+</style>
+<script type="module" src="./backup-manager.mjs"></script>
+</head>
+<body>
+<main>
+<h1>本機存檔管理</h1>
+<p>匯出或還原本網站的本機資料。請先關閉其他遊戲分頁；登入本頁會替換既有的本機登入工作階段。</p>
+<form id="login">
+<h2>登入本機帳號</h2>
+<label for="name">帳號</label><input id="name" name="name" required autocomplete="username" maxlength="16">
+<label for="password">密碼</label><input id="password" name="password" type="password" required autocomplete="current-password" maxlength="128">
+<button id="sign-in" type="submit">登入</button>
+</form>
+<div id="manager" hidden>
+<section>
+<h2>目前存檔</h2>
+<p id="revision"></p>
+<button id="refresh" type="button">重新讀取</button>
+<button id="export-current" type="button">匯出 JSON</button>
+<button id="export-previous" type="button" disabled>匯出上次還原前的存檔</button>
+<small>備份為未加密的 JSON，請妥善保管。</small>
+</section>
+<section>
+<h2>還原存檔</h2>
+<label for="backup-file">選擇本機備份（JSON，最多 64 MiB）</label>
+<input id="backup-file" type="file" accept=".json,application/json">
+<p id="selected-file">尚未選擇檔案。</p>
+<label><input id="confirm" type="checkbox"> 我確認要以此備份取代目前存檔。</label>
+<button id="restore" type="button" disabled>還原存檔</button>
+<small>系統會保留還原前的存檔版本。若資料已被其他分頁修改，則拒絕還原。</small>
+</section>
+<button id="sign-out" type="button">登出</button>
+</div>
+<p id="status" role="status" aria-live="polite">尚未登入。</p>
+</main>
+</body>
+</html>
