@@ -14,12 +14,13 @@ import shutil
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--with-native-worker', action='store_true', help='Use generated native document migration worker')
+parser.add_argument('--with-local-client-transport', action='store_true', help='Generate an offline-only copy of the client using the local fetch adapter')
 parser.add_argument('--with-regular-runs', action='store_true', help='Enable limited regular-run lifecycle experiment; requires native worker')
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument('--check-only', action='store_true', help='Validate the working tree without generating files')
 mode.add_argument('--check-tracked', action='store_true', help='Validate committed entry and file names without checking out client assets')
 args = parser.parse_args()
-if (args.check_only or args.check_tracked) and (args.with_native_worker or args.with_regular_runs):
+if (args.check_only or args.check_tracked) and (args.with_native_worker or args.with_regular_runs or args.with_local_client_transport):
     parser.error('Check modes do not generate workers; omit worker flags')
 if args.with_regular_runs and not args.with_native_worker:
     parser.error('--with-regular-runs requires --with-native-worker')
@@ -103,7 +104,21 @@ def verify_dependencies(entry_html, client_dir, tracked=None):
 
 
 pattern = r'<script\s+type="module"\s+crossorigin\s+src="(\./build/main-[A-Za-z0-9_-]+\.js)"></script>'
+offline_bundle = None
 def replace(match):
+    global offline_bundle
+    module = match.group(1)
+    if args.with_local_client_transport:
+        original = client / module
+        source = original.read_text(encoding="utf-8")
+        # The original API transport obtains fetch from a fresh iframe.
+        # In the standalone build, select the already-installed local adapter
+        # for that transport only. Keep the online bundle and all game rules.
+        transport = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}'
+        if source.count(transport) != 1:
+            raise SystemExit("Original API transport changed; review offline integration")
+        module = module.removesuffix(".js") + "-offline.js"
+        offline_bundle = (client / module, source.replace(transport, "function WR(){return globalThis.fetch.bind(globalThis)}", 1))
     # Catch bootstrap AND client module loading failures, including failed imports.
     # The online entry remains untouched; the status is for the preview only.
     return (
@@ -114,7 +129,7 @@ def replace(match):
         '  const {enableOfflineApiPreview} = await import("./offline-api/offline-bootstrap.mjs");\n'
         f'  await enableOfflineApiPreview({{nativeWorker:{str(args.with_native_worker).lower()},regularRuns:{str(args.with_regular_runs).lower()}}});\n'
         '  root.dataset.offlineStartup = "loading-client";\n'
-        f'  await import("{match.group(1)}");\n'
+        f'  await import("{module}");\n'
         '  root.dataset.offlineStartup = "module-loaded";\n'
         '} catch (error) {\n'
         '  const stage = root.dataset.offlineStartup;\n'
@@ -165,6 +180,10 @@ target = client / "offline-api"
 target.mkdir(exist_ok=True)
 for file in utilities:
     shutil.copyfile(platform / file, target / file)
+if offline_bundle:
+    filename, content = offline_bundle
+    filename.write_text(content, encoding="utf-8")
+    print("Generated offline-only client transport; online client untouched")
 (client / "offline-api-preview.html").write_text(html, encoding="utf-8")
 print("Generated client/offline-api-preview.html (API preview, NOT a playable offline game)")
 print("Generated client/offline-api/backup-manager.html (same-origin local backup utility)")

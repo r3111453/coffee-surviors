@@ -32,7 +32,7 @@ jobs:
       - name: Prepare existing native engine
         run: python3 scripts/prepare-client.py
       - name: Prepare opt-in single-player entry
-        run: python3 browser-platform/prepare-offline-entry.py --with-native-worker --with-regular-runs
+        run: python3 browser-platform/prepare-offline-entry.py --with-native-worker --with-regular-runs --with-local-client-transport
       - name: Validate first-run native/API path
         run: node tests/run-native-worker.cjs
       - name: Stage existing authorized client

@@ -97,7 +97,7 @@ async function main(){
    // Such a fallback is recorded explicitly and is NOT normal UI playability.
    async function clickControl(selector){
      const locator=page.locator(selector);
-     await locator.waitFor({state:'visible',timeout:12000});
+     try{await locator.waitFor({state:'visible',timeout:12000});}catch(error){throw Error('Control not visible: '+selector,{cause:error});}
      try{await locator.click({timeout:5000});return;}
      catch(error){
        const info=await locator.evaluate(el=>{
@@ -217,6 +217,7 @@ async function main(){
        finally{store.close();}
      },null,{timeout:15000});
      mark('ordinary first stage opened through original interface and local journal');
+     if(report.blockedTransport.some(event=>event.local&&event.path?.includes('/api/')))throw Error('Original local API request bypassed the offline transport');
    }
  }catch(error){
    report.blocker=String(error.message).split('\n')[0].slice(0,200);
