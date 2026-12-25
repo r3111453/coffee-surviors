@@ -139,14 +139,31 @@ server-specific configuration, validation, and settlement interfaces.
 
 The isolated native Worker accepts the existing `loot` transaction only when
 the host provides an explicit solo run snapshot (stage, character, request,
-additional monster list, drop/card/equipment rate objects, solo pool flag and
-settlement flag). An omitted snapshot or group pool is rejected. The adapter
+solo pool flag and settlement flag). An omitted snapshot or group pool is rejected. The adapter
 only calls the existing native computation; it contains no reward formula or
 game-specific registry data. A test reads the checkout's existing registry to
 select a synthetic settlement fixture, invokes the original Node subprocess and
 the Chromium Worker, compares the reward and account projection, then commits
-the result via the opt-in run journal and checks replay. The test configuration
-has no administrative overrides and uses a controlled random sample in the
-test harness only. The regular preview does not enable run opening/settlement
+the result via the opt-in run journal and checks replay. The test configuration uses the repository snapshot and a controlled random
+sample in the test harness only. The regular preview does not enable run opening/settlement
 callbacks; full server configuration, timing/validation, and post-run growth
 and story processing are not implemented or claimed by this parity test.
+
+## Repository run environment snapshot
+
+The worker preparation script reads literal configuration from the checkout's
+existing `scripts/environment.py` defaults and sorted supported `PATCH` files.
+The generated `run-environment.mjs` is local build output containing the
+run-related fields only; it does not include media or user data. The isolated
+settlement worker uses this snapshot for extra monster lists and drop, card
+and equipment rate overrides. Request-provided values for those fields are
+ignored. Caller-provided talent configuration is not accepted for settlement.
+
+The supported patch subset is refinement, difficulty, stage limits and stage
+monster lists. Unsupported patch fields are explicitly rejected rather than
+silently ignoring configuration that would affect the original rules. Patch
+values are parsed as literals, with structural checks; this is not the complete
+original server semantic validation. No live administrative database settings
+are accessible, and the generated difficulty, stage limit and reward rule
+fields are not yet applied by a real opening validator. The regular local
+preview still does not open or complete actual game runs.
