@@ -35,7 +35,7 @@ target.mkdir(exist_ok=True)
 for file in ("local-store.mjs", "local-api.mjs", "offline-bootstrap.mjs"):
     shutil.copyfile(root / "browser-platform" / file, target / file)
 # Keep the original online entry unchanged; mark only the offline preview.
-html, head_count = re.subn(r'(<head\\b[^>]*>)',
+html, head_count = re.subn(r'(<head\b[^>]*>)',
     r'\1\n<meta name="robots" content="noindex, nofollow, noarchive">',
     html, count=1, flags=re.IGNORECASE)
 if head_count != 1:
