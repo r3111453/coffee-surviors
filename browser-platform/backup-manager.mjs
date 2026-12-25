@@ -1,0 +1,121 @@
+// Standalone local document utility. Does not load the game or its assets.
+import {createLocalApi} from './local-api.mjs';
+const $=id=>document.getElementById(id);
+let api;
+try{api=await createLocalApi();}
+catch(error){$('sign-in').disabled=true;$('status').textContent='無法開啟本機資料庫。請確認瀏覽器允許 IndexedDB。';throw error;}
+const maxBytes=64*1024*1024;
+let token=null,current=null,previous=null,selected=null,busy=false,selectionVersion=0;
+const controls=['sign-in','refresh','export-current','export-previous','backup-file','confirm','restore','sign-out'];
+function status(message){$('status').textContent=message;}
+function render(){
+  $('login').hidden=!!token;$('manager').hidden=!token;
+  $('revision').textContent=current?'目前版本：'+current.sourceRev+'；資料項目：'+Object.keys(current.doc).length:'尚未載入存檔。';
+  for(const id of controls)$(id).disabled=busy;
+  $('export-current').disabled=busy||!current;
+  $('export-previous').disabled=busy||!previous;
+  $('restore').disabled=busy||!current||!selected||!$('confirm').checked;
+}
+function clearSelection(){
+  selectionVersion++;selected=null;$('backup-file').value='';$('confirm').checked=false;
+  $('selected-file').textContent='尚未選擇檔案。';
+}
+function reset(){
+  token=null;current=null;previous=null;clearSelection();render();
+}
+async function request(action,method='GET',body){
+  const headers={'content-type':'application/json'};
+  if(token)headers['x-session']=token;
+  // Request is handled in memory, not sent over the network.
+  const response=await api.handle(new Request(new URL('../api/'+action,location.href),{
+    method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})
+  }),action);
+  const result=await response.json();
+  if(!response.ok){
+    if(response.status===401&&token)reset();
+    const error=new Error(result.error??'unknown');error.status=response.status;throw error;
+  }
+  return result;
+}
+async function refresh(){
+  const next=await request('local-backup');
+  if(current?.sourceRev!==next.sourceRev)$('confirm').checked=false;
+  current=next;
+  try{previous=await request('local-backup-previous');}
+  catch(error){if(error.status===404)previous=null;else throw error;}
+}
+function explain(error){
+  if(error.status===401)return '帳號、密碼不正確，或登入已失效。';
+  if(error.status===409)return '存檔版本已變更。請重新讀取，確認後再還原。';
+  if(error.status===400)return '備份格式不正確，或尚未確認還原。';
+  return '操作失敗，未確認完成。請重新讀取存檔。';
+}
+async function run(work){
+  if(busy)return;
+  busy=true;render();
+  try{await work();}catch(error){status(explain(error));}
+  finally{busy=false;render();}
+}
+$('login').addEventListener('submit',event=>{
+  event.preventDefault();
+  const name=$('name').value,password=$('password').value;
+  $('password').value='';
+  void run(async()=>{
+    const result=await request('login','POST',{name,password});
+    token=result.token;
+    await refresh();
+    status('已登入本機帳號。');
+  });
+});
+$('refresh').addEventListener('click',()=>void run(async()=>{
+  await refresh();$('confirm').checked=false;status('已重新讀取存檔。');
+}));
+function download(snapshot,label){
+  const blob=new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='local-save-'+label+'-r'+snapshot.sourceRev+'.json';
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  status('已開始下載備份。');
+}
+$('export-current').addEventListener('click',()=>void run(async()=>{
+  await refresh();download(current,'current');
+}));
+$('export-previous').addEventListener('click',()=>void run(async()=>{
+  await refresh();if(previous)download(previous,'previous');else status('沒有上一份備份。');
+}));
+$('backup-file').addEventListener('change',async()=>{
+  const file=$('backup-file').files[0],version=++selectionVersion;
+  selected=null;$('confirm').checked=false;render();
+  if(!file){$('selected-file').textContent='尚未選擇檔案。';return;}
+  try{
+    if(file.size>maxBytes)throw Error('size');
+    const value=JSON.parse(await file.text());
+    if(!value||value.format!=='browser-platform-local-save-v1'||!Number.isSafeInteger(value.sourceRev)||value.sourceRev<0||
+      !value.doc||typeof value.doc!=='object'||Array.isArray(value.doc))throw Error('format');
+    if(version!==selectionVersion)return;
+    selected=value;
+    $('selected-file').textContent='備份版本：'+value.sourceRev+'；資料項目：'+Object.keys(value.doc).length;
+    status('備份已讀取，尚未還原。');
+  }catch{
+    if(version!==selectionVersion)return;
+    $('selected-file').textContent='無法讀取此備份。';
+    status('請選擇有效的 JSON 備份（最多 64 MiB）。');
+  }
+  render();
+});
+$('confirm').addEventListener('change',render);
+$('restore').addEventListener('click',()=>void run(async()=>{
+  if(!current||!selected||!$('confirm').checked)return;
+  const result=await request('local-backup','POST',{
+    rev:current.sourceRev,wid:'restore-'+crypto.randomUUID(),confirmReplace:true,backup:selected
+  });
+  clearSelection();
+  await refresh();
+  status('還原成功。新版本：'+result.rev+'。');
+}));
+$('sign-out').addEventListener('click',()=>void run(async()=>{
+  await request('logout','POST',{});reset();status('已登出。');
+}));
+window.addEventListener('pagehide',event=>{if(!event.persisted)api.close();});
+render();
