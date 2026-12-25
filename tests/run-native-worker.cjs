@@ -191,7 +191,14 @@ async function main(){
    const refineBag=doc=>{
      const a=JSON.parse(doc['account.v1']);
      const c=JSON.parse(doc['characters.v1'])[0];
-     return {materials:a.materials,gear:a.inventory.find(x=>x.uid==='qa-refine')?.refine??null,equipped:c.equipped};
+     // Starter normalization generates time-dependent UIDs for unrelated gear.
+     // Compare the slot's underlying item and keep the refinement target UID exact.
+     const equipped=Object.fromEntries(Object.entries(c.equipped??{}).map(([slot,uid])=>{
+       const item=a.inventory.find(x=>x.uid===uid);
+       assert.ok(item,'equipped item reference must exist');
+       return [slot,uid==='qa-refine'?uid:item.itemId];
+     }));
+     return {materials:a.materials,gear:a.inventory.find(x=>x.uid==='qa-refine')?.refine??null,equipped};
    };
    for(const key of ['low','high']){
      assert.equal(refinements[key].first.status,200,JSON.stringify(refinements[key].first));
@@ -199,6 +206,7 @@ async function main(){
      assert.deepEqual(refineBag(refinements[key].first.body.doc),refineBag(expectedRefine[key].doc));
      assert.deepEqual(refinements[key].first,refinements[key].repeat);
      assert.equal(refinements[key].read.body.rev,2);
+     assert.deepEqual(refinements[key].read.body.doc,refinements[key].first.body.doc);
      assert.deepEqual(refineBag(refinements[key].read.body.doc),refineBag(expectedRefine[key].doc));
      checks.push('refine '+key+' outcome and persisted material/equipment match Node');
      checks.push('refine '+key+' replay never repeats consumption or random draw');
