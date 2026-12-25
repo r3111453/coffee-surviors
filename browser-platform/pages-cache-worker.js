@@ -1,8 +1,14 @@
 /* Generated manifest is prepended at deployment. */
 const CACHE='coffee-surviors-content-v1';
+const pending=new Map();
 const base=new URL(self.registration.scope);
 const key=hash=>new URL('__coffee_cache__/'+hash,base).href;
 async function getFile(path){
+ const hash=FILES[path].hash;
+ if(!pending.has(hash))pending.set(hash,loadFile(path).finally(()=>pending.delete(hash)));
+ return (await pending.get(hash)).clone();
+}
+async function loadFile(path){
  const item=FILES[path], cache=await caches.open(CACHE);
  const hit=await cache.match(key(item.hash));
  if(hit)return hit;

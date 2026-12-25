@@ -5,6 +5,32 @@ import json
 from pathlib import Path
 
 HOOK = '''<script>
+window.addEventListener('DOMContentLoaded',()=>{
+ const panel=document.createElement('aside');
+ panel.id='coffee-offline-panel';
+ panel.style.cssText='position:fixed;right:12px;bottom:12px;z-index:2147483646;background:#242933;color:white;padding:10px;border-radius:8px;font:14px system-ui;max-width:300px';
+ panel.innerHTML='<button type="button">完整下載離線遊戲</button> <button type="button" aria-label="關閉">×</button><div role="status"></div>';
+ const [download,close]=panel.querySelectorAll('button'), status=panel.querySelector('[role=status]');
+ close.onclick=()=>panel.remove();
+ download.onclick=async()=>{
+  download.disabled=true;
+  try{
+   if(!navigator.serviceWorker.controller)throw Error('請重新整理後再試');
+   const persistent=await navigator.storage?.persist?.().catch(()=>false);
+   const channel=new MessageChannel();
+   channel.port1.onmessage=({data})=>{
+    if(data.error){status.textContent='下載中斷，可重試：'+data.error;download.disabled=false;channel.port1.close();}
+    else if(data.complete){status.textContent='完整下載完成。'+(persistent?'已取得持久化儲存。':'瀏覽器仍可能清除快取。');download.disabled=false;channel.port1.close();}
+    else status.textContent='下載及驗證 '+data.done+' / '+data.total;
+   };
+   navigator.serviceWorker.controller.postMessage({type:'coffee-download-all'},[channel.port2]);
+  }catch(e){status.textContent=e.message;download.disabled=false;}
+ };
+ if(!('serviceWorker' in navigator))return;
+ document.body.append(panel);
+});
+</script>
+<script>
 if ('serviceWorker' in navigator) {
  navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).then(async registration => {
   if (!navigator.serviceWorker.controller && !sessionStorage.getItem('coffee-cache-reload')) {
