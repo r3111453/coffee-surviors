@@ -135,5 +135,40 @@ class OfflineEntryTest(unittest.TestCase):
                 self.assert_not_generated()
 
 
+    def test_check_only_validates_without_generating(self):
+        result = self.prepare("--check-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no output generated", result.stdout)
+        self.assert_not_generated()
+
+    def test_committed_entry_checked_without_client_checkout(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "client")
+        git("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-qm", "fixture")
+        shutil.rmtree(self.client)
+        result = self.prepare("--check-tracked")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.client.exists())
+        self.assert_not_generated()
+
+    def test_committed_missing_dependency_is_reported(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "client/index.html")
+        git("-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-qm", "fixture")
+        # The file is on disk but not in this commit; the tracked check must reject it.
+        result = self.prepare("--check-tracked")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("./build/main-fixture.js", result.stderr)
+        self.assert_not_generated()
+
+    def test_check_mode_rejects_worker_generation_flags(self):
+        self.assertNotEqual(self.prepare("--check-only", "--with-native-worker").returncode, 0)
+        self.assert_not_generated()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -21,6 +21,8 @@ jobs:
           node-version: '22'
       - name: Verify offline entry preparation
         run: python3 tests/test_prepare_offline_entry.py
+      - name: Verify committed client entry dependencies
+        run: python3 browser-platform/prepare-offline-entry.py --check-tracked
       - run: npm install --no-save --no-package-lock playwright@1.58.2
       - run: npx playwright install --with-deps chromium
       - run: node tests/run-storage-browser.cjs

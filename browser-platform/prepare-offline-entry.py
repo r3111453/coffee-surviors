@@ -6,6 +6,7 @@ from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, unquote
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
@@ -14,12 +15,32 @@ import shutil
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--with-native-worker', action='store_true', help='Use generated native document migration worker')
 parser.add_argument('--with-regular-runs', action='store_true', help='Enable limited regular-run lifecycle experiment; requires native worker')
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--check-only', action='store_true', help='Validate the working tree without generating files')
+mode.add_argument('--check-tracked', action='store_true', help='Validate committed entry and file names without checking out client assets')
 args = parser.parse_args()
+if (args.check_only or args.check_tracked) and (args.with_native_worker or args.with_regular_runs):
+    parser.error('Check modes do not generate workers; omit worker flags')
 if args.with_regular_runs and not args.with_native_worker:
     parser.error('--with-regular-runs requires --with-native-worker')
 root = Path(__file__).resolve().parent.parent
 client = root / "client"
-html = (client / "index.html").read_text(encoding="utf-8")
+tracked_files = None
+if args.check_tracked:
+    # Only read the original entry HTML and the Git tree's file names.
+    # Do not read, copy, or serve any referenced JS, CSS, images or audio.
+    html = subprocess.check_output(["git", "show", "HEAD:client/index.html"], cwd=root).decode("utf-8")
+    raw = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD", "--", "client"], cwd=root)
+    tracked_files = set()
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        metadata, path = record.split(b"\t", 1)
+        if metadata.split()[0] in (b"100644", b"100755"):
+            tracked_files.add(path.decode("utf-8"))
+else:
+    html = (client / "index.html").read_text(encoding="utf-8")
+
 class EntrypointDependencies(HTMLParser):
     """Read entrypoint scripts and styles without loading their contents."""
     def __init__(self):
@@ -39,7 +60,7 @@ class EntrypointDependencies(HTMLParser):
                 self.references.append(attributes.get("href"))
 
 
-def verify_dependencies(entry_html, client_dir):
+def verify_dependencies(entry_html, client_dir, tracked=None):
     """Reject missing or non-project entry resources before generating output."""
     dependencies = EntrypointDependencies()
     dependencies.feed(entry_html)
@@ -59,11 +80,18 @@ def verify_dependencies(entry_html, client_dir):
                 or chr(92) in local or chr(0) in local):
             invalid.append(reference)
             continue
-        candidate = (root_dir / local).resolve()
-        if not candidate.is_relative_to(root_dir):
-            invalid.append(reference)
-        elif not candidate.is_file():
-            missing.append(reference)
+        if tracked is not None:
+            normalized = posixpath.normpath(local)
+            if normalized == ".." or normalized.startswith("../"):
+                invalid.append(reference)
+            elif "client/" + normalized not in tracked:
+                missing.append(reference)
+        else:
+            candidate = (root_dir / local).resolve()
+            if not candidate.is_relative_to(root_dir):
+                invalid.append(reference)
+            elif not candidate.is_file():
+                missing.append(reference)
     if invalid or missing:
         messages = ["Offline entry dependency check failed; no new files written"]
         if invalid:
@@ -111,7 +139,7 @@ def replace(match):
         '  document.body.replaceChildren(panel);\n'
         '}\n'
         '</script>')
-verify_dependencies(html, client)
+verify_dependencies(html, client, tracked_files)
 html, count = re.subn(pattern, replace, html)
 if count != 1:
     raise SystemExit("Expected exactly one original client module entry; no files written")
@@ -128,6 +156,9 @@ utilities = ("local-store.mjs", "local-api.mjs", "offline-bootstrap.mjs",
 for file in utilities:
     if not (platform / file).is_file():
         raise SystemExit(f"Missing required offline utility: {file}")
+if args.check_only or args.check_tracked:
+    print("Entry preflight passed; no output generated")
+    raise SystemExit(0)
 if args.with_native_worker:
     subprocess.run([sys.executable, str(platform / "prepare-worker-engine.py")], check=True)
 target = client / "offline-api"
