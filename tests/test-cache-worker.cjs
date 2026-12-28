@@ -175,7 +175,11 @@ test('quota failure allows verified gameplay but cannot complete a download or i
   vm.runInNewContext(source,{
     self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
     FILES:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
-    async fetch(){requests++;return new Response(broken?'stale':body);}
+    async fetch(url,options){
+      if(options.cache==='only-if-cached')throw TypeError('HTTP cache miss');
+      requests++;
+      return new Response(broken?'stale':body);
+    }
   });
   const read=()=>new Promise(resolve=>handlers.fetch({
     request:new Request(scope+path),respondWith:resolve
@@ -254,3 +258,43 @@ for(const failure of ['open','match']){
     assert.equal(requests,before);
   });
 }
+
+test('live assets recover only matching whole HTTP cache entries and share the verified result',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const path='assets/map',body='map-A';
+  const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+  for(const scenario of ['match','miss','stale','partial','both stale']){
+    const handlers={},entries=new Map(),calls=[];
+    vm.runInNewContext(source,{
+      self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{[path]:item},URL,Response,crypto,
+      caches:{open:async()=>({
+        async match(key){return entries.get(key)?.clone();},
+        async put(key,response){entries.set(key,response);}
+      })},
+      async fetch(url,{cache,mode}){
+        calls.push([url.href,cache,mode]);
+        if(cache==='only-if-cached'){
+          if(scenario==='miss')throw TypeError('cache miss');
+          if(scenario==='partial')return new Response(body,{status:206});
+          return new Response(scenario==='match'?body:'map-B');
+        }
+        return new Response(scenario==='both stale'?'map-B':body);
+      }
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+path),respondWith:resolve
+    })).then(response=>response.text());
+    if(scenario==='both stale'){
+      await assert.rejects(read(),/Version mismatch/);
+      assert.equal(entries.size,0);
+    }else{
+      assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
+      assert.equal(entries.size,1);
+      assert.equal(await read(),body);
+    }
+    const expected=[[scope+path,'only-if-cached','same-origin']];
+    if(scenario!=='match')expected.push([scope+path,'no-cache',undefined]);
+    assert.deepEqual(calls,expected);
+  }
+});

@@ -254,6 +254,34 @@ async function main(){
     assert.deepEqual(await profile(live,'read'),old);
     assert.equal(await live.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
     await unreadable.close();
+    // A first visit can fetch media before the worker controls the game.
+    // Keep an A tab alive after the host replaces the map at the same URL.
+    const early=await browser.newContext();
+    site=a;
+    const monitor=await early.newPage();
+    await monitor.goto(new URL('/observer',url).href);
+    assert.equal(await monitor.evaluate(async path=>(await fetch(path)).text(),scope+'assets/map.txt'),'map-A');
+    const playing=await early.newPage();
+    await playing.goto(url);
+    await playing.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(playing,'seed'),old);
+    site=b;
+    assert.equal(await update(playing),'installed');
+    assetRequests.length=0;
+    assert.equal(await map(playing),'map-A');
+    assert.deepEqual(assetRequests,[],'recover matching HTTP bytes without contacting the new host');
+    assert.deepEqual(await profile(playing,'read'),old);
+    await drain(playing,monitor);
+    const newer=await early.newPage();
+    await newer.goto(url);
+    assert.equal(await version(newer),'B');
+    assert.equal(await map(newer),'map-B','reject stale HTTP bytes and revalidate');
+    assert.deepEqual(assetRequests,['assets/map.txt']);
+    await early.setOffline(true);
+    assert.equal(await map(newer),'map-B');
+    assert.deepEqual(await profile(newer,'read'),old);
+    await early.close();
+    console.log('Passed pre-control HTTP cache recovery and stale map replacement');
     console.log('Passed cache read failure, digest refusal and live recovery');
     console.log('Passed simulated quota failure during play and full download');
     console.log('Passed first full download with waiting update, corrupt map retry and offline save');

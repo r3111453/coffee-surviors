@@ -8,12 +8,20 @@ const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(ite
 // Install and full download must still fail, including when sharing that request.
 async function getFile(path,{requireStored=true}={}){
  const hash=key(FILES[path]);
- if(!pending.has(hash))pending.set(hash,loadFile(path).finally(()=>pending.delete(hash)));
+ if(!pending.has(hash))pending.set(hash,loadFile(path,!requireStored).finally(()=>pending.delete(hash)));
  const result=await pending.get(hash);
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
-async function loadFile(path){
+async function verifiedResponse(url,path,options){
+ const response=await fetch(url,options);
+ if(!response.ok||response.status===206)throw Error('Download failed: '+path);
+ const bytes=await response.clone().arrayBuffer();
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
+ return response;
+}
+async function loadFile(path,live){
  const item=FILES[path];
  let cache,readFailure;
  try{
@@ -24,11 +32,19 @@ async function loadFile(path){
   // A failed lookup is not a miss. Leave any existing entry untouched.
   readFailure={storageError};
  }
- const response=await fetch(new URL(path.split('/').map(encodeURIComponent).join('/'),base),{cache:'no-cache'});
- if(!response.ok)throw Error('Download failed: '+path);
- const bytes=await response.clone().arrayBuffer();
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
- if(hash!==item.hash)throw Error('Version mismatch: '+path);
+ const url=new URL(path.split('/').map(encodeURIComponent).join('/'),base);
+ let response;
+ // Media loaded before first control may survive only in the HTTP cache.
+ // Probe locally before revalidation can replace an old tab's matching bytes.
+ // Keep bulk installs and downloads on their single sequential request path.
+ if(live&&lazy(path)&&!readFailure){
+  try{
+   response=await verifiedResponse(url,path,{cache:'only-if-cached',mode:'same-origin'});
+  }catch{
+   // Miss, stale bytes or unsupported cache mode. Verify the host response below.
+  }
+ }
+ if(!response)response=await verifiedResponse(url,path,{cache:'no-cache'});
  if(readFailure)return {response,...readFailure};
  try{await cache.put(key(item),response.clone());}
  catch(storageError){return {response,storageError};}
