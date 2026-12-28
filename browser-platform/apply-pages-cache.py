@@ -13,19 +13,45 @@ window.addEventListener('DOMContentLoaded',()=>{
  panel.innerHTML='<button type="button">完整下載離線遊戲</button> <button type="button" aria-label="關閉">×</button><div role="status"></div>';
  const [download,close]=panel.querySelectorAll('button'), status=panel.querySelector('[role=status]');
  close.onclick=()=>panel.remove();
+ // A waiting release may have installed before the first full download.
+ // Ask each worker for its own manifest without activating it or reloading.
+ function fill(worker,label){
+  return new Promise((resolve,reject)=>{
+   const channel=new MessageChannel();
+   function finish(error){
+    worker.removeEventListener('statechange',changed);
+    channel.port1.close();
+    if(error)reject(error);
+    else resolve();
+   }
+   function changed(){
+    if(worker.state==='redundant')finish(Error('版本已變更'));
+   }
+   worker.addEventListener('statechange',changed);
+   channel.port1.onmessage=({data})=>{
+    if(data.error)finish(Error(data.error));
+    else if(data.complete)finish();
+    else status.textContent=label+data.done+' / '+data.total;
+   };
+   try{worker.postMessage({type:'coffee-download-all'},[channel.port2]);}
+   catch(e){finish(e);}
+  });
+ }
  download.onclick=async()=>{
   download.disabled=true;
   try{
-   if(!navigator.serviceWorker.controller)throw Error('離線功能尚未就緒，請稍後再試。');
+   const current=navigator.serviceWorker.controller;
+   if(!current)throw Error('離線功能尚未就緒，請稍後再試。');
    const persistent=await navigator.storage?.persist?.().catch(()=>false);
-   const channel=new MessageChannel();
-   channel.port1.onmessage=({data})=>{
-    if(data.error){status.textContent='下載中斷，可重試：'+data.error;download.disabled=false;channel.port1.close();}
-    else if(data.complete){status.textContent='完整下載完成。'+(persistent?'已取得持久化儲存。':'瀏覽器仍可能清除快取。');download.disabled=false;channel.port1.close();}
-    else status.textContent='下載及驗證 '+data.done+' / '+data.total;
-   };
-   navigator.serviceWorker.controller.postMessage({type:'coffee-download-all'},[channel.port2]);
-  }catch(e){status.textContent=e.message;download.disabled=false;}
+   await fill(current,'下載及驗證 ');
+   const registration=await navigator.serviceWorker.getRegistration();
+   if(!registration||registration.active!==current)throw Error('版本已變更');
+   const next=registration.waiting;
+   if(next)await fill(next,'準備下次啟動的版本 ');
+   if(registration.installing||registration.waiting!==next)throw Error('版本更新中，請稍後重試');
+   status.textContent='完整下載完成。'+(persistent?'已取得持久化儲存。':'瀏覽器仍可能清除快取。');
+  }catch(e){status.textContent='下載中斷，可重試：'+e.message;}
+  finally{download.disabled=false;}
  };
  if(!('serviceWorker' in navigator))return;
  document.body.append(panel);

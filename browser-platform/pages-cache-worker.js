@@ -27,12 +27,15 @@ const lazy=path=>/^(assets|splash|app-icons)\//.test(path);
 async function rememberFull(cache){
  await cache.put(fullMode,new Response('1'));
 }
+async function inventory(cache){
+ return new Set((await cache.keys()).map(request=>request.url));
+}
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  for(const path of paths)if(!lazy(path))await getFile(path);
  if(!self.registration.active)return;
  // Inventory keys once, without opening thousands of response bodies.
  const cache=await caches.open(CACHE);
- const known=new Set((await cache.keys()).map(request=>request.url));
+ const known=await inventory(cache);
  if(!known.has(fullMode)){
   // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
   const assets=paths.filter(lazy);
@@ -93,12 +96,15 @@ async function downloadAll(){
  const total=paths.length;
  let done=0;
  try{
+  // A retry or a waiting worker normally shares thousands of verified entries.
+  const cache=await caches.open(CACHE);
+  const known=await inventory(cache);
   for(const path of paths){
-   await getFile(path);
+   if(!known.has(key(FILES[path])))await getFile(path);
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
-  await rememberFull(await caches.open(CACHE));
+  await rememberFull(cache);
   notify({complete:true});
  }catch(e){
   notify({error:String(e.message)});

@@ -140,9 +140,9 @@ async function main(){
     // Observe activation from outside the registration scope without keeping a client alive.
     const observer=await ctx.newPage();
     await observer.goto(new URL('/observer',url).href);
-    const drain=async page=>{
+    const drain=async (page,watcher=observer)=>{
       await page.close();
-      await observer.waitForFunction(async prefix=>{
+      await watcher.waitForFunction(async prefix=>{
         const r=await navigator.serviceWorker.getRegistration(prefix);
         return r&&!r.waiting&&!r.installing&&r.active?.state==='activated';
       },scope);
@@ -174,6 +174,42 @@ async function main(){
     assert.equal(await map(previous),'map-A');
     assert.deepEqual(assetRequests,['assets/map.txt','assets/map.txt']);
     assert.deepEqual(await profile(previous,'read'),migrated);
+    await ctx.close();
+
+    // A player begins a full download only after B is already waiting.
+    const late=await browser.newContext();
+    site=a;
+    const tab=await late.newPage();
+    await tab.goto(url);
+    await tab.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.equal(await map(tab),'map-A');
+    assert.deepEqual(await profile(tab,'seed'),old);
+    site=b;
+    assert.equal(await update(tab),'installed');
+    assetRequests.length=0;
+    corrupt='assets/map.txt';
+    const button=tab.locator('#coffee-offline-panel button').first();
+    await button.click();
+    await tab.getByText(/下載中斷.*Version mismatch/).waitFor();
+    assert.equal(await map(tab),'map-A');
+    assert.equal(await version(tab),'A');
+    corrupt='';
+    assetRequests.length=0;
+    await button.click();
+    await tab.getByText(/完整下載完成/).waitFor();
+    assert.deepEqual(assetRequests,['assets/map.txt']);
+    assert.equal(await version(tab),'A');
+    const watch=await late.newPage();
+    await watch.goto(new URL('/observer',url).href);
+    await drain(tab,watch);
+    await late.setOffline(true);
+    const resumed=await late.newPage();
+    await resumed.goto(url);
+    assert.equal(await version(resumed),'B');
+    assert.equal(await map(resumed),'map-B');
+    assert.deepEqual(await profile(resumed,'read'),old);
+    await late.close();
+    console.log('Passed first full download with waiting update, corrupt map retry and offline save');
     console.log('Passed cache interruption, waiting tabs, offline restart, migration backup and rollback');
   }finally{
     await browser?.close();

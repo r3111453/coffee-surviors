@@ -16,6 +16,7 @@ test('concurrent offline downloads share one pass, verify bytes and retry only m
     bodies.set(path,body);
   }
   const cache={
+    async keys(){return Array.from(entries.keys(),url=>({url}));},
     async match(key){hits.push(key);return entries.get(key)?.clone();},
     async put(key,response){entries.set(key,response);}
   };
@@ -44,6 +45,11 @@ test('concurrent offline downloads share one pass, verify bytes and retry only m
   await start(c);
   assert.equal(c.at(-1).complete,true);
   assert.equal(c.at(-2).done,70);
+  assert.equal(hits.length,71,'resume should not reopen the first 35 verified responses');
+  const ready=[];
+  await start(ready);
+  assert.equal(ready.at(-1).complete,true);
+  assert.equal(hits.length,71,'a complete cache needs only a key inventory');
   assert.equal(network.length,71);
   assert.equal(entries.size,71); // 70 content entries and the full-download marker
   assert.equal(await entries.get(scope+'__coffee_cache__/full-download-v1').clone().text(),'1');
