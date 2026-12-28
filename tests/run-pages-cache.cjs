@@ -18,12 +18,13 @@ function stage(tmp,version){
   fs.writeFileSync(path.join(root,entry),'<!doctype html><html><head><title>'+version+'</title></head><body></body></html>');
   fs.writeFileSync(path.join(root,'version.txt'),version);
   fs.writeFileSync(path.join(root,'assets','a #%.txt'),'shared');
+  fs.writeFileSync(path.join(root,'assets','test.wav'),Buffer.from([0,255,2,3,4,5]));
   for(const file of ['local-store.mjs','local-api.mjs'])
     fs.copyFileSync(path.join(platform,file),path.join(root,file));
   execFileSync('python3',['-c','import runpy, sys, pathlib; runpy.run_path(sys.argv[1])["apply"](pathlib.Path(sys.argv[2]))',
     path.join(platform,'apply-pages-cache.py'),root]);
   const files=new Map();
-  for(const name of [entry,'version.txt','assets/a #%.txt','local-store.mjs','local-api.mjs','sw.js'])
+  for(const name of [entry,'version.txt','assets/a #%.txt','assets/test.wav','local-store.mjs','local-api.mjs','sw.js'])
     files.set(name,fs.readFileSync(path.join(root,name)));
   return files;
 }
@@ -139,6 +140,13 @@ async function main(){
     const next=await open('offline','B');
     assert.equal(await version(next),'B');
     assert.equal(await next.evaluate(()=>fetch('./assets/a%20%23%25.txt').then(r=>r.text())),'shared');
+    const beforeRange=bytes;
+    const partial=await next.evaluate(async()=>{
+      const response=await fetch('./assets/test.wav',{headers:{Range:'bytes=1-3'}});
+      return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];
+    });
+    assert.deepEqual(partial,[206,'bytes 1-3/6',255,2,3]);
+    assert.equal(bytes,beforeRange);
     const migrated={rev:2,doc:{...progress,schema:'2'},backup:{rev:1,doc:progress}};
     assert.deepEqual(await profile(next,'login'),migrated);
     await next.reload();

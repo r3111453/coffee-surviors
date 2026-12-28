@@ -25,13 +25,40 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  for(const path of paths.filter(p=>!p.startsWith('assets/')&&!p.startsWith('splash/')&&!p.startsWith('app-icons/')))await getFile(path);
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+// Media elements request byte slices even when all audio is available offline.
+// Keep only verified whole files in Cache Storage, never partial responses.
+function audioRange(path,headers){
+ if(!FILES[path].type.startsWith('audio/')||headers.has('if-range'))return;
+ const match=/^bytes=(\d*)-(\d*)$/i.exec(headers.get('range'));
+ if(!match||(!match[1]&&!match[2]))return;
+ const start=match[1]?Number(match[1]):null;
+ const end=match[2]?Number(match[2]):null;
+ if(start!==null&&end!==null&&end<start)return;
+ return getFile(path).then(async response=>{
+  const body=await response.clone().blob();
+  const size=body.size;
+  const first=start===null?Math.max(0,size-end):start;
+  const last=start===null||end===null?size-1:Math.min(end,size-1);
+  if(first>=size)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}});
+  // The blob is decoded. Do not copy wire encoding or the full Content-Length.
+  return new Response(body.slice(first,last+1),{status:206,headers:{
+   'Accept-Ranges':'bytes','Content-Type':FILES[path].type,
+   'Content-Length':String(last-first+1),'Content-Range':'bytes '+first+'-'+last+'/'+size
+  }});
+ });
+}
 self.addEventListener('fetch',event=>{
  const url=new URL(event.request.url);
- if(event.request.method!=='GET'||url.origin!==base.origin||!url.pathname.startsWith(base.pathname)||event.request.headers.has('range'))return;
+ if(event.request.method!=='GET'||url.origin!==base.origin||!url.pathname.startsWith(base.pathname))return;
  let path;
  try{path=decodeURIComponent(url.pathname.slice(base.pathname.length))||'index.html';}
  catch{return;}
  if(!Object.prototype.hasOwnProperty.call(FILES,path))return;
+ if(event.request.headers.has('range')){
+  const partial=audioRange(path,event.request.headers);
+  if(partial)event.respondWith(partial);
+  return;
+ }
  // Only fetch consumers need a private stream. Background checks discard the result.
  event.respondWith(getFile(path).then(response=>response.clone()));
 });

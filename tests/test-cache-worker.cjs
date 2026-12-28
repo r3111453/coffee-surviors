@@ -52,3 +52,49 @@ test('concurrent offline downloads share one pass, verify bytes and retry only m
   assert.deepEqual(await Promise.all([load(),load()]),['file-0','file-0']);
   assert.equal(network.length,71);
 });
+
+test('audio ranges share verified content and never replace the full cached body',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const handlers={},entries=new Map();
+  const bytes=Buffer.from([0,255,2,3,4,5]);
+  const item={hash:createHash('sha256').update(bytes).digest('hex'),type:'audio/mpeg',size:bytes.length};
+  let requests=0;
+  vm.runInNewContext(source,{
+    self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:{'assets/test.mp3':item},URL,Response,Headers,crypto,
+    caches:{open:async()=>({
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){assert.equal(response.status,200);entries.set(key,response);}
+    })},
+    async fetch(){
+      requests++;
+      return new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Encoding':'gzip'}});
+    }
+  });
+  const read=(range,extra={})=>{
+    let result;
+    handlers.fetch({request:new Request(scope+'assets/test.mp3',{headers:range?{Range:range,...extra}:{}}),
+      respondWith(promise){result=promise;}});
+    return result;
+  };
+  for(const range of ['bytes=0-1,3-4','bytes=-','items=1-','bytes=3-2'])
+    assert.equal(read(range),undefined);
+  assert.equal(read('bytes=0-1',{'If-Range':'"old"'}),undefined);
+  const cases=[['bytes=0-1',0,1],['bytes=2-',2,5],['bytes=-2',4,5],['bytes=4-99',4,5],['bytes=-99',0,5]];
+  await Promise.all(cases.map(async([range,start,end])=>{
+    const r=await read(range);
+    assert.equal(r?.status,206);
+    assert.equal(r.headers.get('Content-Range'),'bytes '+start+'-'+end+'/6');
+    assert.equal(r.headers.get('Content-Length'),String(end-start+1));
+    assert.equal(r.headers.get('Content-Type'),'audio/mpeg');
+    assert.equal(r.headers.get('Content-Encoding'),null);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes.subarray(start,end+1));
+  }));
+  for(const range of ['bytes=6-','bytes=-0']){
+    const r=await read(range);
+    assert.equal(r.status,416);
+    assert.equal(r.headers.get('Content-Range'),'bytes */6');
+  }
+  assert.deepEqual(Buffer.from(await (await read()).arrayBuffer()),bytes);
+  assert.equal(requests,1);
+});

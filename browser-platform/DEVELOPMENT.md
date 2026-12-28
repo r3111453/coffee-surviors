@@ -15,3 +15,10 @@
 - Wait for stable label coordinates, recheck the proximity action, close only the named optional challenge via its normal close button. Still require actual first-stage selection, difficulty, HUD and local open-run journal.
 - Original bundle inspection found a separate startup updater and asset timeout repair unregistering every origin worker. Offline generation now keeps install prompts and manual retry while leaving registration to the Pages hook. Unexpected bundle markers stop generation. No online source edits.
 - Locally passed 18 entry, 7 preview, 5 staging, 4 root tests and the worker regression. Generated an offline copy from the branch's main bundle with a fixture HTML entry and checked JS syntax. Check Actions for this commit for browser and Pages results.
+
+### Offline audio byte ranges • 2026-12-28
+
+- Base 6aa7b83f passed all three checks and deployed in 52244792922. Its manifest lists 450 WAV and 13 MP3 files. Range requests bypassed the cache entirely. Reproduced offline fetch failure with a binary fixture in Chromium 149.
+- Serve single audio byte ranges from the verified whole response. Shared SHA-256 keys and storage names are unchanged. No partial cache writes, eviction, player data changes or forced reloads. Leave multipart, invalid, conditional If-Range and non-audio ranges to the browser.
+- Local Node passed both worker tests. Chromium passed 12 storage, 98 API, 8 preview and 17 backup checks. Browser gate also passed with a local A/B/A swap using the actual 6aa7b83f worker as A, including interrupted install, two tabs, migration backup, repeated login and rollback. Synthetic shell to controller cold/warm/offline 338/277/832 ms, server payload 33167/0/0 bytes. Binary range test checks content and HTTP status, not playback or full game speed.
+- Follow this commit's push checks and Pages run for deployment. Next measure real client startup on Supermium and test interrupted updates of changed lazy assets after full offline download. Retain old content pending safe cleanup coverage.
