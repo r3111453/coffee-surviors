@@ -77,14 +77,21 @@ async function checkComplete(known){
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const shell=paths.filter(path=>!lazy(path));
- if(shell.length){
-  const bulkCache=await caches.open(CACHE);
+ const bulkCache=shell.length?await caches.open(CACHE):null;
+ // A shell write can evict a previous full-download preference before the
+ // inventory. Restore it even on failure so a retry still requires all media.
+ const full=bulkCache&&self.registration.active&&await bulkCache.match(fullMode);
+ let cache;
+ try{
   for(const path of shell)await getFile(path,{bulkCache});
+ }finally{
+  // Reopen by name in case the original handle has been detached.
+  cache=await caches.open(CACHE);
+  if(full&&!(await cache.match(fullMode)))await cache.put(fullMode,new Response('1'));
  }
- // Even the first install must verify the named cache after all shell writes.
- // Reuse this key inventory for update checks without reading media bodies.
- const cache=await caches.open(CACHE);
+ // Verify both the shell and any repaired preference after the last write.
  const known=await inventory(cache);
+ if(full&&!known.has(fullMode))throw Error('Incomplete cache: full-download-v1');
  for(const path of shell){
   if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
  }

@@ -545,3 +545,49 @@ test('full-mode update restores a marker lost while writing new media',async()=>
   assert.equal(entries.size,2);
   assert.equal(await entries.get(marker).text(),'1');
 });
+
+for(const failure of ['none','shell','media','repair']){
+  test('shell writes cannot silently disable full mode, interruption: '+failure,async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const marker=scope+'__coffee_cache__/full-download-v1';
+    const entries=new Map([[marker,new Response('1')]]),handlers={},network=[];
+    const files=Object.fromEntries(['index.html','app.js','assets/map'].map(path=>[path,{
+      hash:createHash('sha256').update(path).digest('hex'),type:'text/plain'
+    }]));
+    const loseRepair=failure==='repair';
+    let broken=failure==='shell'?'app.js':failure==='media'?'assets/map':'';
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){
+        entries.set(url,response);
+        if(url.includes(files['index.html'].hash)||(loseRepair&&url===marker))entries.delete(marker);
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url){
+        const path=url.href.slice(scope.length);
+        network.push(path);
+        return new Response(path===broken?'interrupted':path);
+      }
+    });
+    const install=()=>new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    if(loseRepair){
+      await assert.rejects(install(),/Incomplete cache: full-download-v1/);
+      assert.deepEqual(network,['index.html','app.js']);
+      return;
+    }
+    if(broken){
+      await assert.rejects(install(),/Version mismatch/);
+      assert.ok(entries.has(marker),'retry must retain the prior opt-in');
+      network.length=0;
+      broken='';
+    }
+    await install();
+    assert.deepEqual(network,Object.keys(files).slice(failure==='none'?0:failure==='shell'?1:2));
+    assert.ok(entries.has(marker));
+    assert.equal(entries.size,4);
+  });
+}

@@ -119,9 +119,19 @@ async function main(){
     assert.deepEqual(await profile(second,'read'),old);
     const map=page=>page.evaluate(()=>fetch('./assets/map.txt').then(r=>r.text()));
     assetRequests.length=0;
-    site=b;
+    // Lose the existing full-mode preference on a shell write, then fail a
+    // later shell digest. The retry must still require the new map offline.
+    site=new Map(b);
+    site.set('sw.js',Buffer.concat([b.get('sw.js'),Buffer.from(`
+      const originalPut=Cache.prototype.put;
+      Cache.prototype.put=async function(key,response){
+        await originalPut.call(this,key,response);
+        if(String(key).includes('/__coffee_cache__/')&&!String(key).endsWith('/full-download-v1'))
+          await this.delete(new URL('__coffee_cache__/full-download-v1',self.registration.scope).href);
+      };`)]));
     corrupt='version.txt';
     assert.equal(await update(first),'redundant');
+    site=b;
     assert.deepEqual(await profile(second,'interrupt'),old);
     corrupt='assets/map.txt';
     assert.equal(await update(first),'redundant','reject changed lazy asset with wrong digest');
