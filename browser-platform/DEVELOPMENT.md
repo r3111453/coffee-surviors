@@ -95,3 +95,10 @@
 - Local Node 14/14. Both new tests failed on baseline. Empty cache simulation with the 9,443-path live manifest and mocked network/digest reduced CacheStorage.open calls from 46 to 2 on first install and 47 to 2 on update. First install adds one key scan. Each run fetched 46 files.
 - Chromium 143 synthetic shell to controller cold 97 ms / 40,282 HTTP body bytes, warm 67 ms / 0, offline 1,002 ms / 0. Missing entry rejected, retry and offline entry passed. Also passed de16ac81 → candidate → de16ac81 workers with real store/API and test profiles, two tabs, interrupted update and migration, backup, repeated login and offline rollback reads.
 - Check push gates and live sw.js. This checks key presence at install time only. Full-game Supermium timings, versioned hosting for uncached old media, safe retention and solo coverage still pending.
+
+### Verify offline mode after the last write • 2026-12-29
+
+- Baseline 8cd9f687 had three green checks, Pages 52353980055 and matching hosted worker. Reviewed the historical locator timeout in 52244311103.
+- Reproduced missing full-download marker, asset loss during marker write and marker loss during a full-mode media update. Reopen the named cache after writing the marker and check all required keys including the marker. Reuse the inventory set and skip redundant marker writes. No change to saves, activation, game rules or lock.
+- Node 17/17, all three new cases failed on baseline. Chromium 143 synthetic shell to controller cold 80 ms / 40,711 HTTP body bytes, warm 88 ms / 0, offline 994 ms / 0. Simulated marker loss triggered retry with no extra HTTP body bytes and successful offline reads. Separate 8cd9f687 → candidate → 8cd9f687 workers passed with real local store/API, synthetic progress, two tabs, interrupted install and migration, backup, repeated login and offline rollback reads.
+- Check this push's gates and live worker. Extra inventory only on marker creation or repair. This cannot prevent later storage eviction. Still need full-game Supermium timings, versioned hosting of uncached old media, retention and more solo coverage.

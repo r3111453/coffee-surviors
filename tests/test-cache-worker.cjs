@@ -484,3 +484,64 @@ for(const active of [false,true]){
     assert.equal(opens,4);
   });
 }
+
+for(const loss of ['marker','asset']){
+  test('full download rechecks '+loss+' loss on marker write and avoids redundant writes',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const marker=scope+'__coffee_cache__/full-download-v1';
+    const hash=createHash('sha256').update('map').digest('hex');
+    const asset=scope+'__coffee_cache__/'+hash+'/text%2Fplain';
+    const entries=new Map(),handlers={},messages=[];
+    let writes=0,requests=0;
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){
+        entries.set(url,response);
+        if(url===marker&&++writes===1)entries.delete(loss==='marker'?marker:asset);
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'assets/map':{hash,type:'text/plain'}},URL,Response,crypto,
+      caches:{open:async()=>cache},fetch:async()=>{requests++;return new Response('map');}
+    });
+    const run=()=>new Promise(resolve=>handlers.message({
+      data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+    }));
+    await run();
+    assert.match(messages.at(-1).error,/Incomplete cache/);
+    assert.ok(!messages.some(m=>m.complete));
+    await run();
+    assert.equal(messages.at(-1).complete,true);
+    assert.ok(entries.has(marker)&&entries.has(asset));
+    await run();
+    assert.equal(messages.at(-1).complete,true);
+    assert.equal(requests,loss==='marker'?1:2);
+    assert.equal(writes,loss==='marker'?2:1);
+  });
+}
+
+test('full-mode update restores a marker lost while writing new media',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const marker=scope+'__coffee_cache__/full-download-v1';
+  const hash=createHash('sha256').update('map').digest('hex');
+  const entries=new Map([[marker,new Response('1')]]),handlers={};
+  let drop=true;
+  const cache={
+    async keys(){return [...entries.keys()].map(url=>({url}));},
+    async match(url){return entries.get(url)?.clone();},
+    async put(url,response){
+      entries.set(url,response);
+      if(drop){entries.delete(marker);drop=false;}
+    }
+  };
+  vm.runInNewContext(source,{
+    self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:{'assets/map':{hash,type:'text/plain'}},URL,Response,crypto,
+    caches:{open:async()=>cache},fetch:async()=>new Response('map')
+  });
+  await new Promise(resolve=>handlers.install({waitUntil:resolve}));
+  assert.equal(entries.size,2);
+  assert.equal(await entries.get(marker).text(),'1');
+});

@@ -236,8 +236,9 @@ async function main(){
     site=new Map(a);
     site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
       const write=Cache.prototype.put;
-      let drop=true;
+      let drop=true,dropMarker=true;
       Cache.prototype.put=async function(key,response){
+        if(dropMarker&&String(key).endsWith('/full-download-v1')){dropMarker=false;return;}
         if(drop&&String(key).includes('${blocked}')){drop=false;return;}
         return write.call(this,key,response);
       };`)]));
@@ -256,7 +257,14 @@ async function main(){
     assert.equal(await hasMap(),false);
     assetRequests.length=0;
     await retryButton.click();
+    await retry.getByText(/下載中斷.*Incomplete cache: full-download-v1/).waitFor();
+    assert.equal(await hasMap(),true);
+    assert.equal(await retry.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
+    const beforeMarkerRetry=bytes;
+    await retryButton.click();
     await retry.getByText(/完整下載完成/).waitFor();
+    assert.equal(bytes,beforeMarkerRetry,'repair the marker without downloading assets');
+    assert.equal(await retry.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),true);
     // force-cache may recover the map with no request to the server.
     assert.ok(assetRequests.length<=1&&assetRequests.every(name=>name==='assets/map.txt'));
     assert.equal(await hasMap(),true);

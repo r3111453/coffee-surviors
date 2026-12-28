@@ -52,18 +52,24 @@ async function loadFile(path,probeHTTP,bulkCache){
 // Remember full-download mode separately from hash keys and player data.
 const fullMode=new URL('__coffee_cache__/full-download-v1',base).href;
 const lazy=path=>/^(assets|splash|app-icons)\//.test(path);
-async function rememberFull(cache){
+async function rememberFull(cache,known){
+ if(known.has(fullMode))return;
  await cache.put(fullMode,new Response('1'));
+ // A successful put can still leave the named cache missing the marker or
+ // earlier content. Check once on opt-in, never rewrite an existing marker.
+ await checkComplete(known);
+ if(!known.has(fullMode))throw Error('Incomplete cache: full-download-v1');
 }
-async function inventory(cache){
- return new Set((await cache.keys()).map(request=>request.url));
+async function inventory(cache,known=new Set()){
+ for(const request of await cache.keys())known.add(request.url);
+ return known;
 }
 // An earlier entry can disappear while later writes still succeed. Reopen by
 // name after a bulk write so a detached cache cannot certify a complete release.
 async function checkComplete(known){
  known.clear();
  const cache=await caches.open(CACHE);
- known=await inventory(cache);
+ await inventory(cache,known);
  for(const path of paths){
   if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
  }
@@ -86,7 +92,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  if(!known.has(fullMode)){
   // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
   const assets=paths.filter(lazy);
-  if(assets.length&&assets.every(path=>known.has(key(FILES[path]))))await rememberFull(cache);
+  if(assets.length&&assets.every(path=>known.has(key(FILES[path]))))await rememberFull(cache,known);
   return;
  }
  let changed=false;
@@ -99,7 +105,10 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   changed=true;
   known.add(url);
  }
- if(changed)await checkComplete(known);
+ if(changed){
+  const refreshed=await checkComplete(known);
+  await rememberFull(refreshed,known);
+ }
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Media elements request byte slices even when all audio is available offline.
@@ -171,7 +180,8 @@ async function downloadAll(){
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
-  await rememberFull(changed?await checkComplete(known):cache);
+  const refreshed=changed?await checkComplete(known):cache;
+  await rememberFull(refreshed,known);
   notify({complete:true});
  }catch(e){
   notify({error:String(e.message)});
