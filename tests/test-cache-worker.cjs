@@ -390,3 +390,57 @@ for(const phase of ['download','update']){
     assert.equal(await alias.text(),'same');
   });
 }
+
+for(const phase of ['download','update']){
+  test(phase+' detects disappearing cache entries and resumes with bounded cache opens',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const marker=scope+'__coffee_cache__/full-download-v1';
+    const handlers={},entries=new Map(),messages=[],network=[];
+    if(phase==='update')entries.set(marker,new Response('1'));
+    const files={};
+    for(let i=0;i<40;i++){
+      const path='assets/'+i;
+      files[path]={hash:createHash('sha256').update(path).digest('hex'),type:'text/plain'};
+    }
+    let opens=0,drop=true;
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){
+        entries.set(url,response);
+        if(drop&&url.includes(files['assets/39'].hash)){
+          drop=false;
+          entries.delete(scope+'__coffee_cache__/'+files['assets/0'].hash+'/text%2Fplain');
+        }
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>{opens++;return cache;}},
+      async fetch(url){
+        const path=url.href.slice(scope.length);
+        network.push(path);
+        return new Response(path);
+      }
+    });
+    const run=()=>new Promise(resolve=>phase==='update'?handlers.install({waitUntil:resolve}):handlers.message({
+      data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+    }));
+    if(phase==='update')await assert.rejects(run(),/Incomplete cache/);
+    else{
+      await run();
+      assert.match(messages.at(-1).error,/Incomplete cache/);
+      assert.equal(entries.has(marker),false);
+    }
+    assert.equal(opens,2,'one bulk handle and a fresh final inventory');
+    assert.equal(network.length,40);
+    network.length=0;
+    await run();
+    assert.deepEqual(network,['assets/0']);
+    assert.equal(entries.size,41);
+    if(phase==='download')assert.equal(messages.at(-1).complete,true);
+    opens=0;
+    await run();
+    assert.equal(opens,1,'no second scan for an already complete cache');
+  });
+}

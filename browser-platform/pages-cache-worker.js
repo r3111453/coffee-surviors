@@ -6,9 +6,9 @@ const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
 // A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
-async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached'}={}){
+async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached',bulkCache}={}){
  const hash=key(FILES[path]);
- if(!pending.has(hash))pending.set(hash,loadFile(path,probeHTTP).finally(()=>pending.delete(hash)));
+ if(!pending.has(hash))pending.set(hash,loadFile(path,probeHTTP,bulkCache).finally(()=>pending.delete(hash)));
  const result=await pending.get(hash);
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
@@ -21,11 +21,11 @@ async function verifiedResponse(url,path,options){
  if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
  return response;
 }
-async function loadFile(path,probeHTTP){
+async function loadFile(path,probeHTTP,bulkCache){
  const item=FILES[path];
  let cache,readFailure;
  try{
-  cache=await caches.open(CACHE);
+  cache=bulkCache??await caches.open(CACHE);
   const hit=await cache.match(key(item));
   if(hit)return {response:hit};
  }catch(storageError){
@@ -58,26 +58,43 @@ async function rememberFull(cache){
 async function inventory(cache){
  return new Set((await cache.keys()).map(request=>request.url));
 }
+// An earlier entry can disappear while later writes still succeed. Reopen by
+// name after a bulk write so a detached cache cannot certify a complete release.
+async function checkComplete(known){
+ known.clear();
+ const cache=await caches.open(CACHE);
+ known=await inventory(cache);
+ for(const path of paths){
+  if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
+ }
+ return cache;
+}
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  for(const path of paths)if(!lazy(path))await getFile(path);
  if(!self.registration.active)return;
  // Inventory keys once, without opening thousands of response bodies.
  const cache=await caches.open(CACHE);
  const known=await inventory(cache);
+ for(const path of paths){
+  if(!lazy(path)&&!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
+ }
  if(!known.has(fullMode)){
   // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
   const assets=paths.filter(lazy);
   if(assets.length&&assets.every(path=>known.has(key(FILES[path]))))await rememberFull(cache);
   return;
  }
+ let changed=false;
  // An interrupted install keeps the old worker active. Retry reuses verified keys.
  for(const path of paths){
   if(!lazy(path))continue;
   const url=key(FILES[path]);
   if(known.has(url))continue;
-  await getFile(path);
+  await getFile(path,{bulkCache:cache});
+  changed=true;
   known.add(url);
  }
+ if(changed)await checkComplete(known);
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Media elements request byte slices even when all audio is available offline.
@@ -126,7 +143,7 @@ function notify(message){
 }
 async function downloadAll(){
  const total=paths.length;
- let done=0;
+ let done=0,changed=false;
  try{
   // A retry or a waiting worker normally shares thousands of verified entries.
   const cache=await caches.open(CACHE);
@@ -141,14 +158,15 @@ async function downloadAll(){
     if(self.serviceWorker&&self.registration.active===self.serviceWorker){
      probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
     }
-    await getFile(path,{probeHTTP});
+    await getFile(path,{probeHTTP,bulkCache:cache});
+    changed=true;
     // Count every path for progress, but reopen no aliases after a successful write.
     known.add(url);
    }
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
-  await rememberFull(cache);
+  await rememberFull(changed?await checkComplete(known):cache);
   notify({complete:true});
  }catch(e){
   notify({error:String(e.message)});

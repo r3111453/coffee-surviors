@@ -79,3 +79,11 @@
 - Node 10/10 including two new regressions failing on baseline. Replayed the live 9,443-path manifest with simulated empty storage, network and digest results. Match calls fell from 9,443 to 6,803 with 6,803 fetches in both runs. This measures lookup counts only.
 - Chromium 143 synthetic shell to controller cold 72 ms / 39,361 HTTP body bytes, warm 53 ms / 0, offline 996 ms / 0. Also passed c532107b worker → candidate → c532107b with two tabs, interrupted install and migration, migration backup, repeated login, offline and rollback reads using real store/API and synthetic profiles.
 - Verify this push's Actions and live worker. Measure full-game Supermium startup, download time and memory on low-end hardware. Old media absent from both caches still needs versioned hosting. Retention and solo coverage remain open.
+
+### Verify cache inventory after bulk writes • 2026-12-29
+
+- Baseline 531df282 had three successful push checks, Pages 52331753219 and a byte-matched live worker. Reviewed the prior town click timeout from 52244311103.
+- Reproduced false completion and acceptance of an incomplete full-mode update when an earlier entry vanished during later writes. Reuse the per-pass Cache handle, reopen by name after bulk writes and require all manifest keys before reporting success or finishing the update. Keep SHA-256 checks, serial downloads, natural activation and existing saves. This checks key presence at that point, not future eviction or silent corruption of stored bodies.
+- Local Node 12/12. Both new loss tests failed on baseline. Simulated empty storage, fetch and digest using the live 9,443-path manifest: CacheStorage.open calls 6,804 → 2, key inventories 1 → 2, fetches unchanged at 6,803. No claim of equivalent time or memory savings.
+- Chromium 143 fixture passed including missing write, selective repair and offline map. Synthetic shell to controller cold 128 ms / 40,100 HTTP body bytes, warm 70 ms / 0, offline 1,021 ms / 0. Separate 531df282 → candidate → 531df282 worker cycle passed with real store/API and synthetic progress, two tabs, interrupted install and migration, backup, repeated login, offline and rollback reads.
+- Check this push's gates and live worker. Still need full-game Supermium measurements, versioned hosting for uncached old media, safe retention and expanded solo coverage.

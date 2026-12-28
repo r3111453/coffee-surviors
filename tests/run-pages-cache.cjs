@@ -231,6 +231,41 @@ async function main(){
     assert.equal(await low.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
     await limited.close();
 
+    // Simulate an acknowledged write whose entry is absent at the end of a pass.
+    const lost=await browser.newContext();
+    site=new Map(a);
+    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+      const write=Cache.prototype.put;
+      let drop=true;
+      Cache.prototype.put=async function(key,response){
+        if(drop&&String(key).includes('${blocked}')){drop=false;return;}
+        return write.call(this,key,response);
+      };`)]));
+    const retry=await lost.newPage();
+    await retry.goto(url);
+    await retry.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(retry,'seed'),old);
+    const retryButton=retry.locator('#coffee-offline-panel button').first();
+    await retryButton.click();
+    await retry.getByText(/下載中斷.*Incomplete cache/).waitFor();
+    assert.equal(await retry.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
+    const hasMap=()=>retry.evaluate(async part=>{
+      const cache=await caches.open('coffee-surviors-content-v1');
+      return (await cache.keys()).some(key=>key.url.includes(part));
+    },blocked);
+    assert.equal(await hasMap(),false);
+    assetRequests.length=0;
+    await retryButton.click();
+    await retry.getByText(/完整下載完成/).waitFor();
+    // force-cache may recover the map with no request to the server.
+    assert.ok(assetRequests.length<=1&&assetRequests.every(name=>name==='assets/map.txt'));
+    assert.equal(await hasMap(),true);
+    await lost.setOffline(true);
+    assert.equal(await map(retry),'map-A');
+    assert.deepEqual(await profile(retry,'read'),old);
+    await lost.close();
+    console.log('Passed missing cache entry detection, selective retry and offline read');
+
     // A failed read must not bypass the manifest digest or overwrite old bytes.
     const unreadable=await browser.newContext();
     site=new Map(a);
