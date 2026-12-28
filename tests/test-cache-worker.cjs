@@ -692,3 +692,34 @@ for(const scenario of ['live','manual','stale','partial','limit']){
     ]);
   });
 }
+
+for(const failure of ['open','match']){
+  test('media survives '+failure+' failure offline without writes or accepting stale HTTP bytes',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const path='assets/map',body='map-A',handlers={};
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    let writes=0,network=0,local=body;
+    vm.runInNewContext(source,{
+      self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{[path]:item},URL,Response,crypto,
+      caches:{async open(){
+        if(failure==='open')throw Error('open unavailable');
+        return {async match(){throw Error('match unavailable');},async put(){writes++;}};
+      }},
+      async fetch(url,{cache,mode}){
+        if(cache!=='only-if-cached'){network++;throw TypeError('offline');}
+        assert.equal(mode,'same-origin');
+        return new Response(local);
+      }
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+path),respondWith:resolve
+    })).then(r=>r.text());
+    assert.equal(await read(),body);
+    assert.equal(network,0);
+    local='map-B';
+    await assert.rejects(read(),/offline/);
+    assert.equal(network,1);
+    assert.equal(writes,0);
+  });
+}

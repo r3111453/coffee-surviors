@@ -24,6 +24,16 @@ try{
  const registered=await send('register','POST',{name:'sample',password:'test-only-password',doc:{}});
  const token=registered.body.token;
  check('local registration',registered.status===200&&registered.body.rev===0&&typeof token==='string');
+ check('env telemetry requires a valid local session',
+   (await send('env','POST',{})).status===401&&(await send('env','POST',{},'stale')).status===401);
+ const beforeEnv=await send('save','GET',undefined,token);
+ const event=await send('env','POST',{k:'r',stage:1,seq:1,synthetic:'discard'},token,'./api/');
+ check('original client env queue receives a local acknowledgement',
+   event.status===200&&JSON.stringify(event.body)==='{"ok":true}');
+ check('repeated env events leave save and revision unchanged',
+   (await send('env','POST',{k:'g'},token)).body.ok===true&&
+   JSON.stringify(await send('save','GET',undefined,token))===JSON.stringify(beforeEnv));
+ check('env is not a settings endpoint',(await send('env','GET',undefined,token)).status===501);
  check('name reservation requires session',(await send('name','POST',{char:'fixture-char-a',name:'Sample'})).status===401);
  check('character name reserves locally before save',(await send('name','POST',{char:'fixture-char-a',name:'Sample'},token)).body.ok===true);
  check('local duplicate name is rejected',(await send('name','POST',{char:'fixture-char-b',name:'SAMPLE'},token)).status===409);

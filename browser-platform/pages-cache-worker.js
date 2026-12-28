@@ -53,7 +53,9 @@ async function loadFile(path,probeHTTP,bulkCache){
  let response;
  // Media loaded before first control may survive only in the HTTP cache.
  // Probe locally before revalidation can replace an old tab's matching bytes.
- if(probeHTTP&&lazy(path)&&!readFailure){
+ // Cache Storage and the HTTP cache can fail independently. The early
+ // return below still prevents writes and certification after a read error.
+ if(probeHTTP&&lazy(path)){
   try{
    response=await verifiedResponse(url,path,{cache:probeHTTP,mode:'same-origin'});
   }catch{

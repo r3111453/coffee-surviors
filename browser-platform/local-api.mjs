@@ -85,6 +85,12 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     // The existing server acknowledges these telemetry events without processing
     // them. Discard locally: never persist, transmit, or inspect their payload.
     if((action==='visit'||action==='crash')&&method==='POST')return {ok:true};
+    // The signed-in client retries unacknowledged env reports every two
+    // minutes. Match standalone.py and discard them locally, without writes.
+    if(action==='env'&&method==='POST'){
+      await authorized((await store.read(PROFILE))?.value,token);
+      return {ok:true};
+    }
     // A local profile needs no live presence service. Verify the session, but
     // do not pretend to process administrator-issued skill reset acknowledgments.
     // The original UI announces entry, heartbeat and departure before opening

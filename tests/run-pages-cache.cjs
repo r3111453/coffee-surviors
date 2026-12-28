@@ -317,7 +317,16 @@ async function main(){
     assert.equal(await map(live),'map-A');
     await live.locator('#coffee-offline-panel button').first().click();
     await live.getByText(/下載中斷.*fixture read unavailable/).waitFor();
+    await unreadable.setOffline(true);
+    assert.equal(await map(live),'map-A','use verified HTTP copy even when Cache Storage fails');
+    await unreadable.setOffline(false);
+    // Replace the HTTP copy too. A corrupt host alone must not invalidate
+    // matching bytes for an old tab, but two bad copies must still fail.
+    const outsideCache=await unreadable.newPage();
+    await outsideCache.goto(new URL('/observer',url).href);
     corrupt='assets/map.txt';
+    assert.equal(await outsideCache.evaluate(async path=>
+      (await fetch(path,{cache:'reload'})).text(),scope+corrupt),'interrupted');
     await assert.rejects(map(live),/Failed to fetch/);
     corrupt='';
     assert.equal(await map(live),'map-A');
