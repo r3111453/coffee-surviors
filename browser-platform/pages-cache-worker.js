@@ -4,22 +4,27 @@ const paths=Object.keys(FILES);
 const pending=new Map();
 const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
-async function getFile(path){
+// A live request may use verified bytes even when disk quota is exhausted.
+// Install and full download must still fail, including when sharing that request.
+async function getFile(path,{requireStored=true}={}){
  const hash=key(FILES[path]);
  if(!pending.has(hash))pending.set(hash,loadFile(path).finally(()=>pending.delete(hash)));
- return pending.get(hash);
+ const result=await pending.get(hash);
+ if(requireStored&&'writeError' in result)throw result.writeError;
+ return result.response;
 }
 async function loadFile(path){
  const item=FILES[path], cache=await caches.open(CACHE);
  const hit=await cache.match(key(item));
- if(hit)return hit;
+ if(hit)return {response:hit};
  const response=await fetch(new URL(path.split('/').map(encodeURIComponent).join('/'),base),{cache:'no-cache'});
  if(!response.ok)throw Error('Download failed: '+path);
  const bytes=await response.clone().arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==item.hash)throw Error('Version mismatch: '+path);
- await cache.put(key(item),response.clone());
- return response;
+ try{await cache.put(key(item),response.clone());}
+ catch(writeError){return {response,writeError};}
+ return {response};
 }
 // Remember full-download mode separately from hash keys and player data.
 const fullMode=new URL('__coffee_cache__/full-download-v1',base).href;
@@ -57,7 +62,7 @@ function audioRange(path,headers){
  const start=match[1]?Number(match[1]):null;
  const end=match[2]?Number(match[2]):null;
  if(start!==null&&end!==null&&end<start)return;
- return getFile(path).then(async response=>{
+ return getFile(path,{requireStored:false}).then(async response=>{
   const body=await response.clone().blob();
   const size=body.size;
   const first=start===null?Math.max(0,size-end):start;
@@ -83,7 +88,7 @@ self.addEventListener('fetch',event=>{
   return;
  }
  // Only fetch consumers need a private stream. Background checks discard the result.
- event.respondWith(getFile(path).then(response=>response.clone()));
+ event.respondWith(getFile(path,{requireStored:false}).then(response=>response.clone()));
 });
 
 // One sequential download per worker, even if several tabs request it.

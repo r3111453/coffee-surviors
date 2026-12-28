@@ -157,3 +157,49 @@ test('adopt complete legacy downloads, reject interrupted lazy updates and reuse
   assert.equal(await a.read('assets/map'),'map-A');
   assert.deepEqual(network,[]);
 });
+
+test('quota failure allows verified gameplay but cannot complete a download or install',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const handlers={},entries=new Map();
+  const body='map-data',path='assets/map';
+  const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+  let full=true,broken=false,requests=0;
+  const cache={
+    async keys(){return [...entries.keys()].map(url=>({url}));},
+    async match(url){return entries.get(url)?.clone();},
+    async put(url,response){
+      if(full)throw new DOMException('disk full','QuotaExceededError');
+      entries.set(url,response);
+    }
+  };
+  vm.runInNewContext(source,{
+    self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
+    async fetch(){requests++;return new Response(broken?'stale':body);}
+  });
+  const read=()=>new Promise(resolve=>handlers.fetch({
+    request:new Request(scope+path),respondWith:resolve
+  })).then(r=>r.text());
+  const messages=[];
+  const download=()=>new Promise(resolve=>handlers.message({
+    data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+  }));
+  const install=()=>new Promise(resolve=>handlers.install({waitUntil:resolve}));
+  // Both callers share the same in-flight request but require different durability.
+  const [map]=await Promise.all([read(),download()]);
+  assert.equal(map,body);
+  assert.equal(requests,1);
+  assert.match(messages.at(-1).error,/disk full/);
+  assert.equal(entries.size,0);
+  broken=true;
+  await assert.rejects(read(),/Version mismatch/);
+  broken=false;
+  entries.set(scope+'__coffee_cache__/full-download-v1',new Response('1'));
+  await assert.rejects(install(),/disk full/);
+  assert.equal(entries.size,1);
+  full=false;
+  await download();
+  assert.equal(messages.at(-1).complete,true);
+  assert.equal(await read(),body);
+  assert.equal(requests,4);
+});

@@ -209,6 +209,28 @@ async function main(){
     assert.equal(await map(resumed),'map-B');
     assert.deepEqual(await profile(resumed,'read'),old);
     await late.close();
+    // Inject a failed Cache.put only in this isolated synthetic worker.
+    const limited=await browser.newContext();
+    site=new Map(a);
+    const blocked='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(a.get('assets/map.txt')).digest('hex')+'/';
+    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+      const originalPut=Cache.prototype.put;
+      Cache.prototype.put=async function(key,response){
+        if(String(key).includes('${blocked}'))throw new DOMException('fixture full','QuotaExceededError');
+        return originalPut.call(this,key,response);
+      };`)]));
+    const low=await limited.newPage();
+    await low.goto(url);
+    await low.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(low,'seed'),old);
+    assert.equal(await map(low),'map-A');
+    await low.locator('#coffee-offline-panel button').first().click();
+    await low.getByText(/下載中斷.*fixture full/).waitFor();
+    assert.equal(await map(low),'map-A');
+    assert.deepEqual(await profile(low,'read'),old);
+    assert.equal(await low.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
+    await limited.close();
+    console.log('Passed simulated quota failure during play and full download');
     console.log('Passed first full download with waiting update, corrupt map retry and offline save');
     console.log('Passed cache interruption, waiting tabs, offline restart, migration backup and rollback');
   }finally{
