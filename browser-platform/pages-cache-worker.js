@@ -72,7 +72,11 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  }
  // An interrupted install keeps the old worker active. Retry reuses verified keys.
  for(const path of paths){
-  if(lazy(path)&&!known.has(key(FILES[path])))await getFile(path);
+  if(!lazy(path))continue;
+  const url=key(FILES[path]);
+  if(known.has(url))continue;
+  await getFile(path);
+  known.add(url);
  }
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
@@ -128,7 +132,8 @@ async function downloadAll(){
   const cache=await caches.open(CACHE);
   const known=await inventory(cache);
   for(const path of paths){
-   if(!known.has(key(FILES[path]))){
+   const url=key(FILES[path]);
+   if(!known.has(url)){
     // The host may change even before an update is discovered. For ordinary
     // active downloads use one cache-first fetch, including on a cold miss.
     // With a known replacement, probe locally before contacting the new host.
@@ -137,6 +142,8 @@ async function downloadAll(){
      probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
     }
     await getFile(path,{probeHTTP});
+    // Count every path for progress, but reopen no aliases after a successful write.
+    known.add(url);
    }
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});

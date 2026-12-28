@@ -350,3 +350,43 @@ test('active full download preserves pre-control media before and after update d
     }
   }
 });
+
+for(const phase of ['download','update']){
+  test(phase+' checks each new digest and media type once per pass',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const handlers={},entries=new Map(),reads=[],writes=[],messages=[];
+    const hash=createHash('sha256').update('same').digest('hex');
+    const marker=scope+'__coffee_cache__/full-download-v1';
+    if(phase==='update')entries.set(marker,new Response('1'));
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){reads.push(url);return entries.get(url)?.clone();},
+      async put(url,response){writes.push(url);entries.set(url,response);}
+    };
+    const files={
+      'assets/a.txt':{hash,type:'text/plain'},
+      'assets/a.bin':{hash,type:'application/octet-stream'},
+      'splash/copy.txt':{hash,type:'text/plain'}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(){return new Response('same');}
+    });
+    if(phase==='update')await new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    else{
+      await new Promise(resolve=>handlers.message({
+        data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+      }));
+      assert.equal(messages.at(-2).done,3);
+      assert.equal(messages.at(-1).complete,true);
+    }
+    assert.equal(reads.length,2);
+    assert.equal(new Set(reads).size,2);
+    assert.deepEqual(writes.filter(url=>url!==marker),reads);
+    const alias=await new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+'splash/copy.txt'),respondWith:resolve
+    }));
+    assert.equal(await alias.text(),'same');
+  });
+}
