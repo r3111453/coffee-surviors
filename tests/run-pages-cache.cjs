@@ -18,13 +18,14 @@ function stage(tmp,version){
   fs.writeFileSync(path.join(root,entry),'<!doctype html><html><head><title>'+version+'</title></head><body></body></html>');
   fs.writeFileSync(path.join(root,'version.txt'),version);
   fs.writeFileSync(path.join(root,'assets','a #%.txt'),'shared');
+  fs.writeFileSync(path.join(root,'assets','map.txt'),'map-'+version);
   fs.writeFileSync(path.join(root,'assets','test.wav'),Buffer.from([0,255,2,3,4,5]));
   for(const file of ['local-store.mjs','local-api.mjs'])
     fs.copyFileSync(path.join(platform,file),path.join(root,file));
   execFileSync('python3',['-c','import runpy, sys, pathlib; runpy.run_path(sys.argv[1])["apply"](pathlib.Path(sys.argv[2]))',
     path.join(platform,'apply-pages-cache.py'),root]);
   const files=new Map();
-  for(const name of [entry,'version.txt','assets/a #%.txt','assets/test.wav','local-store.mjs','local-api.mjs','sw.js'])
+  for(const name of [entry,'version.txt','assets/a #%.txt','assets/test.wav','assets/map.txt','local-store.mjs','local-api.mjs','sw.js'])
     files.set(name,fs.readFileSync(path.join(root,name)));
   return files;
 }
@@ -79,13 +80,15 @@ async function main(){
   let browser,server;
   try{
     const a=stage(tmp,'A'),b=stage(tmp,'B');
-    let site=a,corrupt=false,bytes=0;
+    let site=a,corrupt='',bytes=0;
+    const assetRequests=[];
     server=http.createServer((req,res)=>{
       const url=new URL(req.url,'http://localhost');
       if(url.pathname==='/observer'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<title>observer</title>');return;}
       const name=decodeURIComponent(url.pathname.slice(scope.length));
       if(!url.pathname.startsWith(scope)||!site.has(name)){res.writeHead(404);res.end();return;}
-      const body=corrupt&&name==='version.txt'?Buffer.from('interrupted'):site.get(name);
+      if(name.startsWith('assets/'))assetRequests.push(name);
+      const body=name===corrupt?Buffer.from('interrupted'):site.get(name);
       bytes+=body.length;
       res.writeHead(200,{'Content-Type':name===entry?'text/html; charset=utf-8':name.endsWith('js')?'text/javascript':'text/plain',
         'Cache-Control':'no-cache'});
@@ -106,6 +109,7 @@ async function main(){
       return page;
     };
     const first=await open('cold','A');
+    assert.deepEqual(assetRequests,[],'first install must remain on demand');
     const old={doc:progress,rev:1,backup:null};
     assert.deepEqual(await profile(first,'seed'),old);
     await first.evaluate(()=>{window.battleMarker=1;});
@@ -113,12 +117,20 @@ async function main(){
     await first.getByText(/完整下載完成/).waitFor();
     const second=await open('warm','A');
     assert.deepEqual(await profile(second,'read'),old);
+    const map=page=>page.evaluate(()=>fetch('./assets/map.txt').then(r=>r.text()));
+    assetRequests.length=0;
     site=b;
-    corrupt=true;
+    corrupt='version.txt';
     assert.equal(await update(first),'redundant');
     assert.deepEqual(await profile(second,'interrupt'),old);
-    corrupt=false;
+    corrupt='assets/map.txt';
+    assert.equal(await update(first),'redundant','reject changed lazy asset with wrong digest');
+    assert.equal(await map(second),'map-A');
+    assert.deepEqual(assetRequests,['assets/map.txt']);
+    corrupt='';
     assert.equal(await update(first),'installed');
+    assert.deepEqual(assetRequests,['assets/map.txt','assets/map.txt'],'only retry missing content');
+    assert.equal(await map(first),'map-A');
     assert.equal(await first.evaluate(()=>sessionStorage.boots),'1');
     assert.equal(await first.evaluate(()=>window.battleMarker),1);
     await first.close();
@@ -139,6 +151,7 @@ async function main(){
     await ctx.setOffline(true);
     const next=await open('offline','B');
     assert.equal(await version(next),'B');
+    assert.equal(await map(next),'map-B');
     assert.equal(await next.evaluate(()=>fetch('./assets/a%20%23%25.txt').then(r=>r.text())),'shared');
     const beforeRange=bytes;
     const partial=await next.evaluate(async()=>{
@@ -155,8 +168,11 @@ async function main(){
     site=a;
     assert.equal(await update(next),'installed');
     await drain(next);
+    await ctx.setOffline(true);
     const previous=await open('rollback','A');
     assert.equal(await version(previous),'A');
+    assert.equal(await map(previous),'map-A');
+    assert.deepEqual(assetRequests,['assets/map.txt','assets/map.txt']);
     assert.deepEqual(await profile(previous,'read'),migrated);
     console.log('Passed cache interruption, waiting tabs, offline restart, migration backup and rollback');
   }finally{

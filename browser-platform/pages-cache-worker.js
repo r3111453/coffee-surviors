@@ -21,8 +21,28 @@ async function loadFile(path){
  await cache.put(key(item),response.clone());
  return response;
 }
+// Remember full-download mode separately from hash keys and player data.
+const fullMode=new URL('__coffee_cache__/full-download-v1',base).href;
+const lazy=path=>/^(assets|splash|app-icons)\//.test(path);
+async function rememberFull(cache){
+ await cache.put(fullMode,new Response('1'));
+}
 self.addEventListener('install',event=>event.waitUntil((async()=>{
- for(const path of paths.filter(p=>!p.startsWith('assets/')&&!p.startsWith('splash/')&&!p.startsWith('app-icons/')))await getFile(path);
+ for(const path of paths)if(!lazy(path))await getFile(path);
+ if(!self.registration.active)return;
+ // Inventory keys once, without opening thousands of response bodies.
+ const cache=await caches.open(CACHE);
+ const known=new Set((await cache.keys()).map(request=>request.url));
+ if(!known.has(fullMode)){
+  // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
+  const assets=paths.filter(lazy);
+  if(assets.length&&assets.every(path=>known.has(key(FILES[path]))))await rememberFull(cache);
+  return;
+ }
+ // An interrupted install keeps the old worker active. Retry reuses verified keys.
+ for(const path of paths){
+  if(lazy(path)&&!known.has(key(FILES[path])))await getFile(path);
+ }
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Media elements request byte slices even when all audio is available offline.
@@ -78,6 +98,7 @@ async function downloadAll(){
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
+  await rememberFull(await caches.open(CACHE));
   notify({complete:true});
  }catch(e){
   notify({error:String(e.message)});

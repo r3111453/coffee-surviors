@@ -22,7 +22,7 @@ test('concurrent offline downloads share one pass, verify bytes and retry only m
   let broken=true;
   vm.runInNewContext(source,{
     self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
-    FILES:files,URL,crypto,caches:{open:async()=>cache},
+    FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
     async fetch(url){
       const path=decodeURIComponent(url.href.slice(scope.length));
       network.push(path);
@@ -45,7 +45,8 @@ test('concurrent offline downloads share one pass, verify bytes and retry only m
   assert.equal(c.at(-1).complete,true);
   assert.equal(c.at(-2).done,70);
   assert.equal(network.length,71);
-  assert.equal(entries.size,70);
+  assert.equal(entries.size,71); // 70 content entries and the full-download marker
+  assert.equal(await entries.get(scope+'__coffee_cache__/full-download-v1').clone().text(),'1');
   const load=()=>new Promise(resolve=>handlers.fetch({
     request:new Request(scope),respondWith:resolve
   })).then(r=>r.text());
@@ -97,4 +98,56 @@ test('audio ranges share verified content and never replace the full cached body
   }
   assert.deepEqual(Buffer.from(await (await read()).arrayBuffer()),bytes);
   assert.equal(requests,1);
+});
+
+test('adopt complete legacy downloads, reject interrupted lazy updates and reuse rollback bytes',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const entries=new Map(),network=[];
+  const cache={
+    async keys(){return [...entries.keys()].map(url=>new Request(url));},
+    async match(url){return entries.get(url)?.clone();},
+    async put(url,response){entries.set(url,response);}
+  };
+  function release(version,broken=false){
+    const handlers={};
+    const bodies={'index.html':'shell-'+version,'assets/map':'map-'+version,'splash/icon':'shared'};
+    const files=Object.fromEntries(Object.entries(bodies).map(([path,body])=>
+      [path,{hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'}]));
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:entries.size>0},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url){
+        const path=url.href.slice(scope.length);
+        network.push(path);
+        return new Response(broken&&path==='assets/map'?'truncated':bodies[path]);
+      }
+    });
+    return {
+      install:()=>new Promise(resolve=>handlers.install({waitUntil:resolve})),
+      read:path=>new Promise(resolve=>handlers.fetch({
+        request:new Request(scope+path),respondWith:resolve
+      })).then(r=>r.text())
+    };
+  }
+  const a=release('A');
+  await a.install();
+  assert.deepEqual(network.splice(0),['index.html']);
+  await a.read('assets/map');
+  // An incomplete cache must not opt a player into full downloads.
+  await release('A2').install();
+  assert.deepEqual(network.splice(0),['assets/map','index.html']);
+  await a.read('splash/icon');
+  // Simulate an existing complete cache without a marker on a shell-only update.
+  await release('A').install();
+  network.length=0;
+  await assert.rejects(release('B',true).install(),/Version mismatch/);
+  assert.equal(await a.read('assets/map'),'map-A');
+  assert.deepEqual(network.splice(0),['index.html','assets/map']);
+  const b=release('B');
+  await b.install();
+  assert.deepEqual(network.splice(0),['assets/map']);
+  assert.equal(await b.read('assets/map'),'map-B');
+  await a.install();
+  assert.equal(await a.read('assets/map'),'map-A');
+  assert.deepEqual(network,[]);
 });
