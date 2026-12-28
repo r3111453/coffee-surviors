@@ -444,3 +444,43 @@ for(const phase of ['download','update']){
     assert.equal(opens,1,'no second scan for an already complete cache');
   });
 }
+
+for(const active of [false,true]){
+  test((active?'update':'first install')+' checks the named cache after shell writes and retries only missing files',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const handlers={},entries=new Map(),network=[];
+    const paths=['index.html','app.js','style.css','assets/map'];
+    const files=Object.fromEntries(paths.map(path=>[path,{
+      hash:createHash('sha256').update(path).digest('hex'),type:'text/plain'
+    }]));
+    let opens=0,drop=true;
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){
+        entries.set(url,response);
+        if(drop&&url.includes(files['style.css'].hash)){
+          drop=false;
+          entries.delete(entries.keys().next().value);
+        }
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>{opens++;return cache;}},
+      async fetch(url){
+        const path=url.href.slice(scope.length);
+        network.push(path);
+        return new Response(path);
+      }
+    });
+    const install=()=>new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    await assert.rejects(install(),/Incomplete cache: index.html/);
+    assert.deepEqual(network.splice(0),paths.slice(0,3));
+    assert.equal(opens,2,'one shared shell handle and one fresh inventory');
+    await install();
+    assert.deepEqual(network,['index.html']);
+    assert.equal(entries.size,3);
+    assert.equal(opens,4);
+  });
+}

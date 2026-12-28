@@ -373,6 +373,39 @@ async function main(){
     assert.equal(await map(replacement),'map-B');
     assert.deepEqual(await profile(replacement,'read'),old);
     await bulk.close();
+    // A first install has no prior worker to fall back to. An acknowledged
+    // but missing shell write must not leave an incomplete offline controller.
+    const fresh=await browser.newContext();
+    site=new Map(b);
+    const shellKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(b.get(entry)).digest('hex')+'/';
+    site.set('sw.js',Buffer.concat([b.get('sw.js'),Buffer.from(`
+      const put=Cache.prototype.put;
+      Cache.prototype.put=async function(key,response){
+        if(String(key).includes('${shellKey}'))return;
+        return put.call(this,key,response);
+      };`)]));
+    const probe=await fresh.newPage();
+    await probe.goto(new URL('/observer',url).href);
+    const register=()=>probe.evaluate(async prefix=>{
+      const reg=await navigator.serviceWorker.register(prefix+'sw.js',{updateViaCache:'none'});
+      const worker=reg.installing||reg.waiting||reg.active;
+      return new Promise(resolve=>{
+        function check(){
+          if(['redundant','activated'].includes(worker.state))resolve(worker.state);
+        }
+        worker.addEventListener('statechange',check);
+        check();
+      });
+    },scope);
+    assert.equal(await register(),'redundant');
+    site=b;
+    assert.equal(await register(),'activated');
+    await fresh.setOffline(true);
+    await probe.goto(url);
+    assert.equal(await probe.title(),'B');
+    assert.equal(await version(probe),'B');
+    await fresh.close();
+    console.log('Passed first-install shell loss, retry and offline entry');
     console.log('Passed active full download recovery and offline switch with pre-control map');
     console.log('Passed pre-control HTTP cache recovery and stale map replacement');
     console.log('Passed cache read failure, digest refusal and live recovery');

@@ -70,14 +70,19 @@ async function checkComplete(known){
  return cache;
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
- for(const path of paths)if(!lazy(path))await getFile(path);
- if(!self.registration.active)return;
- // Inventory keys once, without opening thousands of response bodies.
+ const shell=paths.filter(path=>!lazy(path));
+ if(shell.length){
+  const bulkCache=await caches.open(CACHE);
+  for(const path of shell)await getFile(path,{bulkCache});
+ }
+ // Even the first install must verify the named cache after all shell writes.
+ // Reuse this key inventory for update checks without reading media bodies.
  const cache=await caches.open(CACHE);
  const known=await inventory(cache);
- for(const path of paths){
-  if(!lazy(path)&&!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
+ for(const path of shell){
+  if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
  }
+ if(!self.registration.active)return;
  if(!known.has(fullMode)){
   // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
   const assets=paths.filter(lazy);

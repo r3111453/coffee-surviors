@@ -87,3 +87,11 @@
 - Local Node 12/12. Both new loss tests failed on baseline. Simulated empty storage, fetch and digest using the live 9,443-path manifest: CacheStorage.open calls 6,804 → 2, key inventories 1 → 2, fetches unchanged at 6,803. No claim of equivalent time or memory savings.
 - Chromium 143 fixture passed including missing write, selective repair and offline map. Synthetic shell to controller cold 128 ms / 40,100 HTTP body bytes, warm 70 ms / 0, offline 1,021 ms / 0. Separate 531df282 → candidate → 531df282 worker cycle passed with real store/API and synthetic progress, two tabs, interrupted install and migration, backup, repeated login, offline and rollback reads.
 - Check this push's gates and live worker. Still need full-game Supermium measurements, versioned hosting for uncached old media, safe retention and expanded solo coverage.
+
+### Reject incomplete first installs • 2026-12-29
+
+- Confirmed de16ac81, all three successful push checks, Pages 52343858992 and matching live worker. Reviewed the historical 52244311103 click timeout.
+- Chromium reproduced activation with a missing entry page on first install. Reopen the named cache and check every shell key before accepting even the first install. Share the shell cache handle for serial loading. Keep the existing SHA-256, media policy, activation, saves, lock and game behavior.
+- Local Node 14/14. Both new tests failed on baseline. Empty cache simulation with the 9,443-path live manifest and mocked network/digest reduced CacheStorage.open calls from 46 to 2 on first install and 47 to 2 on update. First install adds one key scan. Each run fetched 46 files.
+- Chromium 143 synthetic shell to controller cold 97 ms / 40,282 HTTP body bytes, warm 67 ms / 0, offline 1,002 ms / 0. Missing entry rejected, retry and offline entry passed. Also passed de16ac81 → candidate → de16ac81 workers with real store/API and test profiles, two tabs, interrupted update and migration, backup, repeated login and offline rollback reads.
+- Check push gates and live sw.js. This checks key presence at install time only. Full-game Supermium timings, versioned hosting for uncached old media, safe retention and solo coverage still pending.
