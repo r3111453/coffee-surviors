@@ -6,7 +6,7 @@ const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
 // A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
-async function getFile(path,{requireStored=true,probeHTTP=!requireStored}={}){
+async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached'}={}){
  const hash=key(FILES[path]);
  if(!pending.has(hash))pending.set(hash,loadFile(path,probeHTTP).finally(()=>pending.delete(hash)));
  const result=await pending.get(hash);
@@ -38,7 +38,7 @@ async function loadFile(path,probeHTTP){
  // Probe locally before revalidation can replace an old tab's matching bytes.
  if(probeHTTP&&lazy(path)&&!readFailure){
   try{
-   response=await verifiedResponse(url,path,{cache:'only-if-cached',mode:'same-origin'});
+   response=await verifiedResponse(url,path,{cache:probeHTTP,mode:'same-origin'});
   }catch{
    // Miss, stale bytes or unsupported cache mode. Verify the host response below.
   }
@@ -129,9 +129,13 @@ async function downloadAll(){
   const known=await inventory(cache);
   for(const path of paths){
    if(!known.has(key(FILES[path]))){
-    // A waiting release can already have replaced the active tab's media on the host.
-    // Recover the old bytes first, but still require a successful Cache.put.
-    const probeHTTP=!!self.registration.waiting&&self.registration.active===self.serviceWorker;
+    // The host may change even before an update is discovered. For ordinary
+    // active downloads use one cache-first fetch, including on a cold miss.
+    // With a known replacement, probe locally before contacting the new host.
+    let probeHTTP=null;
+    if(self.serviceWorker&&self.registration.active===self.serviceWorker){
+     probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
+    }
     await getFile(path,{probeHTTP});
    }
    ++done;

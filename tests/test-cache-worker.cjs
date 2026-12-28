@@ -299,13 +299,13 @@ test('live assets recover only matching whole HTTP cache entries and share the v
   }
 });
 
-test('active full download preserves pre-control media while a replacement waits',async()=>{
+test('active full download preserves pre-control media before and after update discovery',async()=>{
   const scope='https://example.test/coffee-surviors/';
   const path='assets/map',body='map-A';
   const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
-  for(const scenario of ['active','waiting','normal','stale','quota']){
+  for(const scenario of ['active','waiting','normal','refresh','reject','stale','quota']){
     const handlers={},entries=new Map(),calls=[],messages=[];
-    const active={},waiting=scenario==='normal'?null:{};
+    const active={},waiting=['normal','refresh','reject'].includes(scenario)?null:{};
     const cache={
       async keys(){return [...entries.keys()].map(url=>({url}));},
       async match(key){return entries.get(key)?.clone();},
@@ -320,13 +320,23 @@ test('active full download preserves pre-control media while a replacement waits
       FILES:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
       async fetch(url,{cache}){
         calls.push(cache);
+        if(cache==='force-cache'&&scenario==='normal')return new Response(body);
+        if(cache==='no-cache'&&scenario==='refresh')return new Response(body);
         return new Response(cache==='only-if-cached'&&scenario!=='stale'?body:'map-B');
       }
     });
     await new Promise(resolve=>handlers.message({
       data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
     }));
-    if(scenario==='active'){
+    if(scenario==='normal'||scenario==='refresh'){
+      assert.equal(messages.at(-1).complete,true);
+      assert.equal(entries.size,2);
+      assert.deepEqual(calls,scenario==='normal'?['force-cache']:['force-cache','no-cache']);
+    }else if(scenario==='reject'){
+      assert.match(messages.at(-1).error,/Version mismatch/);
+      assert.equal(entries.size,0);
+      assert.deepEqual(calls,['force-cache','no-cache']);
+    }else if(scenario==='active'){
       assert.equal(messages.at(-1).complete,true);
       assert.equal(entries.size,2);
       assert.deepEqual(calls,['only-if-cached']);

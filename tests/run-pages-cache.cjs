@@ -281,6 +281,35 @@ async function main(){
     assert.equal(await map(newer),'map-B');
     assert.deepEqual(await profile(newer,'read'),old);
     await early.close();
+    // The host may change before the browser discovers a new worker.
+    const gap=await browser.newContext();
+    site=a;
+    const preload=await gap.newPage();
+    await preload.goto(new URL('/observer',url).href);
+    assert.equal(await preload.evaluate(async path=>(await fetch(path)).text(),scope+'assets/map.txt'),'map-A');
+    const current=await gap.newPage();
+    await current.goto(url);
+    await current.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(current,'seed'),old);
+    site=b;
+    assetRequests.length=0;
+    await current.locator('#coffee-offline-panel button').first().click();
+    const status=current.locator('#coffee-offline-panel [role=status]');
+    await status.filter({hasText:/完整下載完成|下載中斷/}).waitFor();
+    assert.match(await status.textContent(),/完整下載完成/);
+    assert.equal(assetRequests.includes('assets/map.txt'),false);
+    assert.equal(await update(current),'installed');
+    assert.deepEqual(assetRequests.filter(name=>name==='assets/map.txt'),['assets/map.txt']);
+    await gap.setOffline(true);
+    assert.equal(await map(current),'map-A');
+    assert.deepEqual(await profile(current,'read'),old);
+    await drain(current,preload);
+    const upgraded=await gap.newPage();
+    await upgraded.goto(url);
+    assert.equal(await map(upgraded),'map-B');
+    assert.deepEqual(await profile(upgraded,'read'),old);
+    await gap.close();
+    console.log('Passed full download before update discovery and offline switch');
     // Full download can be the first controlled access to A's old map.
     const bulk=await browser.newContext();
     site=a;
