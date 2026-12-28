@@ -21,6 +21,23 @@ async function verifiedResponse(url,path,options){
  if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
  return response;
 }
+const fileURL=path=>new URL(path.split('/').map(encodeURIComponent).join('/'),base);
+// An old tab may have fetched identical media under another name before
+// control. Search only on failure, without extra network requests or a
+// persistent reverse index. Never substitute a different type or digest.
+async function cachedAlias(path){
+ const item=FILES[path];
+ let probes=0;
+ for(const other of paths){
+  const candidate=FILES[other];
+  if(other===path||candidate.hash!==item.hash||candidate.type!==item.type||!lazy(other))continue;
+  try{
+   return await verifiedResponse(fileURL(other),path,{cache:'only-if-cached',mode:'same-origin'});
+  }catch{
+   if(++probes===2)break;
+  }
+ }
+}
 async function loadFile(path,probeHTTP,bulkCache){
  const item=FILES[path];
  let cache,readFailure;
@@ -32,7 +49,7 @@ async function loadFile(path,probeHTTP,bulkCache){
   // A failed lookup is not a miss. Leave any existing entry untouched.
   readFailure={storageError};
  }
- const url=new URL(path.split('/').map(encodeURIComponent).join('/'),base);
+ const url=fileURL(path);
  let response;
  // Media loaded before first control may survive only in the HTTP cache.
  // Probe locally before revalidation can replace an old tab's matching bytes.
@@ -43,7 +60,13 @@ async function loadFile(path,probeHTTP,bulkCache){
    // Miss, stale bytes or unsupported cache mode. Verify the host response below.
   }
  }
- if(!response)response=await verifiedResponse(url,path,{cache:'no-cache'});
+ if(!response){
+  try{response=await verifiedResponse(url,path,{cache:'no-cache'});}
+  catch(error){
+   if(probeHTTP&&lazy(path))response=await cachedAlias(path);
+   if(!response)throw error;
+  }
+ }
  if(readFailure)return {response,...readFailure};
  try{await cache.put(key(item),response.clone());}
  catch(storageError){return {response,storageError};}

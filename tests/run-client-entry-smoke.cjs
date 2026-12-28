@@ -234,8 +234,10 @@ async function main(){
    mark('original character creation control committed its local document');
    if(report.clickObstructions.length)throw Error('UI event handlers reached but normal click was obstructed');
    if(full){
-     const start=page.locator('#btn-play');
-     if(await start.isVisible())await clickControl('#btn-play');
+     // IndexedDB can commit before the creation dialog returns to the
+     // character list. A one-shot visibility check can miss the only click.
+     await clickControl('#btn-play');
+     mark('selected the saved character through the original play button');
      // Wait for the original town renderer, then use normal movement and NPC
      // interaction. Clicking the captain can either show a prompt or directly
      // open the expedition list after the character walks into range.

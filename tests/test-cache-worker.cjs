@@ -639,3 +639,56 @@ for(const phase of ['install','download']){
     });
   }
 }
+
+for(const scenario of ['live','manual','stale','partial','limit']){
+  test('recover pre-control aliases only from matching local media: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const body='old map',item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const files={'assets/map':item,'build/copy':item,'assets/icon':{...item,type:'image/png'},
+      'assets/other':{...item,hash:'different'},'assets/first':item,'splash/a #%.txt':item,'assets/third':item};
+    const active={},handlers={},entries=new Map(),calls=[],messages=[];
+    const cache={
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){entries.set(key,response);},
+      async keys(){return [...entries.keys()].map(url=>({url}));}
+    };
+    if(scenario==='manual'){
+      entries.set(scope+'__coffee_cache__/'+item.hash+'/image%2Fpng',new Response(body));
+      entries.set(scope+'__coffee_cache__/different/text%2Fplain',new Response('other'));
+    }
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active,waiting:{}},serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache,mode}){
+        const path=url.href.slice(scope.length);
+        calls.push([path,cache,mode]);
+        if(path==='assets/map'&&cache==='no-cache')return new Response('new map');
+        if(path==='splash/a%20%23%25.txt'&&scenario!=='limit'){
+          return new Response(scenario==='stale'?'new map':body,{status:scenario==='partial'?206:200});
+        }
+        if(path==='assets/third')return new Response(body);
+        throw TypeError('miss');
+      }
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+'assets/map'),respondWith:resolve
+    })).then(r=>r.text());
+    if(scenario==='manual'){
+      await new Promise(resolve=>handlers.message({
+        data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+      }));
+      assert.equal(messages.at(-1).complete,true);
+      assert.equal(await read(),body);
+    }else if(scenario==='live'){
+      assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
+      assert.equal(await read(),body);
+    }else{
+      await assert.rejects(read(),/Version mismatch: assets\/map/);
+      assert.equal(entries.size,0);
+    }
+    assert.deepEqual(calls,[
+      ['assets/map','only-if-cached','same-origin'],['assets/map','no-cache',undefined],
+      ['assets/first','only-if-cached','same-origin'],['splash/a%20%23%25.txt','only-if-cached','same-origin']
+    ]);
+  });
+}

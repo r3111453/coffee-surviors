@@ -20,6 +20,7 @@ function stage(tmp,version){
   fs.writeFileSync(path.join(root,'assets','a #%.txt'),'shared');
   fs.writeFileSync(path.join(root,'assets','map.txt'),'map-'+version);
   fs.writeFileSync(path.join(root,'assets','test.wav'),Buffer.from([0,255,2,3,4,5]));
+  if(version==='C')fs.writeFileSync(path.join(root,'assets','twin.txt'),'map-C');
   for(const file of ['local-store.mjs','local-api.mjs'])
     fs.copyFileSync(path.join(platform,file),path.join(root,file));
   execFileSync('python3',['-c','import runpy, sys, pathlib; runpy.run_path(sys.argv[1])["apply"](pathlib.Path(sys.argv[2]))',
@@ -27,6 +28,7 @@ function stage(tmp,version){
   const files=new Map();
   for(const name of [entry,'version.txt','assets/a #%.txt','assets/test.wav','assets/map.txt','local-store.mjs','local-api.mjs','sw.js'])
     files.set(name,fs.readFileSync(path.join(root,name)));
+  if(version==='C')files.set('assets/twin.txt',fs.readFileSync(path.join(root,'assets/twin.txt')));
   return files;
 }
 
@@ -349,6 +351,31 @@ async function main(){
     assert.equal(await map(newer),'map-B');
     assert.deepEqual(await profile(newer,'read'),old);
     await early.close();
+    // Only a different path for the same old media was loaded before control.
+    const aliases=await browser.newContext();
+    site=stage(tmp,'C');
+    const pre=await aliases.newPage();
+    await pre.goto(new URL('/observer',url).href);
+    assert.equal(await pre.evaluate(async path=>(await fetch(path)).text(),scope+'assets/twin.txt'),'map-C');
+    const player=await aliases.newPage();
+    await player.goto(url);
+    await player.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(player,'seed'),old);
+    site=b;
+    assert.equal(await update(player),'installed');
+    assetRequests.length=0;
+    await aliases.setOffline(true);
+    assert.equal(await map(player),'map-C');
+    assert.deepEqual(await profile(player,'read'),old);
+    await aliases.setOffline(false);
+    assert.deepEqual(assetRequests,[]);
+    await drain(player,pre);
+    const switched=await aliases.newPage();
+    await switched.goto(url);
+    assert.equal(await map(switched),'map-B');
+    assert.deepEqual(await profile(switched,'read'),old);
+    await aliases.close();
+    console.log('Passed offline alias recovery in an old tab and subsequent switch');
     // The host may change before the browser discovers a new worker.
     const gap=await browser.newContext();
     site=a;
