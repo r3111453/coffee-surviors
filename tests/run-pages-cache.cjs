@@ -131,6 +131,21 @@ async function main(){
       };`)]));
     corrupt='version.txt';
     assert.equal(await update(first),'redundant');
+    // A media write can also lose the marker and then fail. A subsequent
+    // retry must still reject corrupt media instead of installing shell-only.
+    const mapKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(b.get('assets/map.txt')).digest('hex')+'/';
+    site.set('sw.js',Buffer.concat([b.get('sw.js'),Buffer.from(`
+      const put=Cache.prototype.put;
+      Cache.prototype.put=async function(key,response){
+        if(String(key).includes('${mapKey}')){
+          await this.delete(new URL('__coffee_cache__/full-download-v1',self.registration.scope).href);
+          throw new DOMException('fixture media write failure','QuotaExceededError');
+        }
+        return put.call(this,key,response);
+      };`)]));
+    corrupt='';
+    assert.equal(await update(first),'redundant');
+    assert.deepEqual(assetRequests.splice(0),['assets/map.txt']);
     site=b;
     assert.deepEqual(await profile(second,'interrupt'),old);
     corrupt='assets/map.txt';

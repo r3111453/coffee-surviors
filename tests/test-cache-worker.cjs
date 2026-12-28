@@ -591,3 +591,51 @@ for(const failure of ['none','shell','media','repair']){
     assert.equal(entries.size,4);
   });
 }
+
+for(const phase of ['install','download']){
+  for(const failure of ['digest','inventory']){
+    test(phase+' retains prior offline preference after media loss and '+failure+' failure',async()=>{
+      const scope='https://example.test/coffee-surviors/';
+      const marker=scope+'__coffee_cache__/full-download-v1';
+      const entries=new Map([[marker,new Response('1')]]),handlers={},network=[],messages=[];
+      const files=Object.fromEntries(['assets/a','assets/b'].map(path=>[path,{
+        hash:createHash('sha256').update(path).digest('hex'),type:'text/plain'
+      }]));
+      let interrupted=true;
+      const cache={
+        async keys(){return [...entries.keys()].map(url=>({url}));},
+        async match(url){return entries.get(url)?.clone();},
+        async put(url,response){
+          entries.set(url,response);
+          if(interrupted&&url.includes(files['assets/a'].hash))entries.delete(marker);
+          if(interrupted&&failure==='inventory'&&url.includes(files['assets/b'].hash))entries.delete(url);
+        }
+      };
+      vm.runInNewContext(source,{
+        self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+        FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+        async fetch(url){
+          const path=url.href.slice(scope.length);
+          network.push(path);
+          return new Response(interrupted&&failure==='digest'&&path==='assets/b'?'bad':path);
+        }
+      });
+      const install=()=>new Promise(resolve=>handlers.install({waitUntil:resolve}));
+      const error=failure==='digest'?/Version mismatch/:/Incomplete cache/;
+      if(phase==='install')await assert.rejects(install(),error);
+      else{
+        await new Promise(resolve=>handlers.message({
+          data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+        }));
+        assert.match(messages.at(-1).error,error);
+        assert.ok(!messages.some(m=>m.complete));
+      }
+      assert.ok(entries.has(marker),'next install must still require missing media');
+      assert.deepEqual(network.splice(0),Object.keys(files));
+      interrupted=false;
+      await install();
+      assert.deepEqual(network,['assets/b']);
+      assert.equal(entries.size,3);
+    });
+  }
+}

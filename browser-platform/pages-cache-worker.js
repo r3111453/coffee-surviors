@@ -57,7 +57,7 @@ async function rememberFull(cache,known){
  await cache.put(fullMode,new Response('1'));
  // A successful put can still leave the named cache missing the marker or
  // earlier content. Check once on opt-in, never rewrite an existing marker.
- await checkComplete(known);
+ await checkComplete(known,await caches.open(CACHE));
  if(!known.has(fullMode))throw Error('Incomplete cache: full-download-v1');
 }
 async function inventory(cache,known=new Set()){
@@ -66,13 +66,18 @@ async function inventory(cache,known=new Set()){
 }
 // An earlier entry can disappear while later writes still succeed. Reopen by
 // name after a bulk write so a detached cache cannot certify a complete release.
-async function checkComplete(known){
+async function checkComplete(known,cache){
  known.clear();
- const cache=await caches.open(CACHE);
  await inventory(cache,known);
  for(const path of paths){
   if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
  }
+}
+// Restore only a previous opt-in. A failed first download must never opt in.
+// Reopen by name because the bulk handle may no longer be attached.
+async function restorePreference(cache){
+ if(!cache)cache=await caches.open(CACHE);
+ if(!(await cache.match(fullMode)))await cache.put(fullMode,new Response('1'));
  return cache;
 }
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -85,9 +90,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  try{
   for(const path of shell)await getFile(path,{bulkCache});
  }finally{
-  // Reopen by name in case the original handle has been detached.
-  cache=await caches.open(CACHE);
-  if(full&&!(await cache.match(fullMode)))await cache.put(fullMode,new Response('1'));
+  cache=full?await restorePreference():await caches.open(CACHE);
  }
  // Verify both the shell and any repaired preference after the last write.
  const known=await inventory(cache);
@@ -102,20 +105,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   if(assets.length&&assets.every(path=>known.has(key(FILES[path]))))await rememberFull(cache,known);
   return;
  }
- let changed=false;
- // An interrupted install keeps the old worker active. Retry reuses verified keys.
- for(const path of paths){
-  if(!lazy(path))continue;
-  const url=key(FILES[path]);
-  if(known.has(url))continue;
-  await getFile(path,{bulkCache:cache});
-  changed=true;
-  known.add(url);
- }
- if(changed){
-  const refreshed=await checkComplete(known);
-  await rememberFull(refreshed,known);
- }
+ await fillCache(cache,known,false);
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Media elements request byte slices even when all audio is available offline.
@@ -162,21 +152,21 @@ let downloading;
 function notify(message){
  for(const port of listeners)port.postMessage(message);
 }
-async function downloadAll(){
- const total=paths.length;
- let done=0,changed=false;
+// Both an install and a manual retry can lose an earlier opt-in during a
+// media write. Remember it before the final inventory clears the working set.
+async function fillCache(cache,known,manual){
+ const total=paths.length,wasFull=known.has(fullMode);
+ let done=0,changed=false,refreshed;
  try{
-  // A retry or a waiting worker normally shares thousands of verified entries.
-  const cache=await caches.open(CACHE);
-  const known=await inventory(cache);
   for(const path of paths){
+   if(!manual&&!lazy(path))continue;
    const url=key(FILES[path]);
    if(!known.has(url)){
     // The host may change even before an update is discovered. For ordinary
     // active downloads use one cache-first fetch, including on a cold miss.
     // With a known replacement, probe locally before contacting the new host.
     let probeHTTP=null;
-    if(self.serviceWorker&&self.registration.active===self.serviceWorker){
+    if(manual&&self.serviceWorker&&self.registration.active===self.serviceWorker){
      probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
     }
     await getFile(path,{probeHTTP,bulkCache:cache});
@@ -184,11 +174,24 @@ async function downloadAll(){
     // Count every path for progress, but reopen no aliases after a successful write.
     known.add(url);
    }
+   if(!manual)continue;
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
-  const refreshed=changed?await checkComplete(known):cache;
-  await rememberFull(refreshed,known);
+  if(changed){
+   refreshed=await caches.open(CACHE);
+   await checkComplete(known,refreshed);
+  }
+  await rememberFull(refreshed??cache,known);
+ }catch(error){
+  if(wasFull)await restorePreference(refreshed);
+  throw error;
+ }
+}
+async function downloadAll(){
+ try{
+  const cache=await caches.open(CACHE);
+  await fillCache(cache,await inventory(cache),true);
   notify({complete:true});
  }catch(e){
   notify({error:String(e.message)});
