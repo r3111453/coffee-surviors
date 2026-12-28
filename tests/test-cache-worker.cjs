@@ -298,3 +298,45 @@ test('live assets recover only matching whole HTTP cache entries and share the v
     assert.deepEqual(calls,expected);
   }
 });
+
+test('active full download preserves pre-control media while a replacement waits',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const path='assets/map',body='map-A';
+  const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+  for(const scenario of ['active','waiting','normal','stale','quota']){
+    const handlers={},entries=new Map(),calls=[],messages=[];
+    const active={},waiting=scenario==='normal'?null:{};
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){
+        if(scenario==='quota')throw Error('storage full');
+        entries.set(key,response);
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active,waiting},serviceWorker:scenario==='waiting'?waiting:active,
+        addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache}){
+        calls.push(cache);
+        return new Response(cache==='only-if-cached'&&scenario!=='stale'?body:'map-B');
+      }
+    });
+    await new Promise(resolve=>handlers.message({
+      data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+    }));
+    if(scenario==='active'){
+      assert.equal(messages.at(-1).complete,true);
+      assert.equal(entries.size,2);
+      assert.deepEqual(calls,['only-if-cached']);
+    }else if(scenario==='quota'){
+      assert.match(messages.at(-1).error,/storage full/);
+      assert.equal(entries.size,0);
+    }else{
+      assert.match(messages.at(-1).error,/Version mismatch/);
+      assert.equal(entries.size,0);
+      assert.deepEqual(calls,scenario==='stale'?['only-if-cached','no-cache']:['no-cache']);
+    }
+  }
+});

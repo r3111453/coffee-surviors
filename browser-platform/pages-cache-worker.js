@@ -6,9 +6,9 @@ const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
 // A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
-async function getFile(path,{requireStored=true}={}){
+async function getFile(path,{requireStored=true,probeHTTP=!requireStored}={}){
  const hash=key(FILES[path]);
- if(!pending.has(hash))pending.set(hash,loadFile(path,!requireStored).finally(()=>pending.delete(hash)));
+ if(!pending.has(hash))pending.set(hash,loadFile(path,probeHTTP).finally(()=>pending.delete(hash)));
  const result=await pending.get(hash);
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
@@ -21,7 +21,7 @@ async function verifiedResponse(url,path,options){
  if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
  return response;
 }
-async function loadFile(path,live){
+async function loadFile(path,probeHTTP){
  const item=FILES[path];
  let cache,readFailure;
  try{
@@ -36,8 +36,7 @@ async function loadFile(path,live){
  let response;
  // Media loaded before first control may survive only in the HTTP cache.
  // Probe locally before revalidation can replace an old tab's matching bytes.
- // Keep bulk installs and downloads on their single sequential request path.
- if(live&&lazy(path)&&!readFailure){
+ if(probeHTTP&&lazy(path)&&!readFailure){
   try{
    response=await verifiedResponse(url,path,{cache:'only-if-cached',mode:'same-origin'});
   }catch{
@@ -129,7 +128,12 @@ async function downloadAll(){
   const cache=await caches.open(CACHE);
   const known=await inventory(cache);
   for(const path of paths){
-   if(!known.has(key(FILES[path])))await getFile(path);
+   if(!known.has(key(FILES[path]))){
+    // A waiting release can already have replaced the active tab's media on the host.
+    // Recover the old bytes first, but still require a successful Cache.put.
+    const probeHTTP=!!self.registration.waiting&&self.registration.active===self.serviceWorker;
+    await getFile(path,{probeHTTP});
+   }
    ++done;
    if(done===1||done%32===0||done===total)notify({done,total});
   }
