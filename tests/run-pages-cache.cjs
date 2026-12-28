@@ -230,6 +230,31 @@ async function main(){
     assert.deepEqual(await profile(low,'read'),old);
     assert.equal(await low.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
     await limited.close();
+
+    // A failed read must not bypass the manifest digest or overwrite old bytes.
+    const unreadable=await browser.newContext();
+    site=new Map(a);
+    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+      const originalMatch=Cache.prototype.match;
+      Cache.prototype.match=async function(key,options){
+        if(String(key).includes('${blocked}'))throw Error('fixture read unavailable');
+        return originalMatch.call(this,key,options);
+      };`)]));
+    const live=await unreadable.newPage();
+    await live.goto(url);
+    await live.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(live,'seed'),old);
+    assert.equal(await map(live),'map-A');
+    await live.locator('#coffee-offline-panel button').first().click();
+    await live.getByText(/下載中斷.*fixture read unavailable/).waitFor();
+    corrupt='assets/map.txt';
+    await assert.rejects(map(live),/Failed to fetch/);
+    corrupt='';
+    assert.equal(await map(live),'map-A');
+    assert.deepEqual(await profile(live,'read'),old);
+    assert.equal(await live.evaluate(async()=>!!await caches.match('./__coffee_cache__/full-download-v1')),false);
+    await unreadable.close();
+    console.log('Passed cache read failure, digest refusal and live recovery');
     console.log('Passed simulated quota failure during play and full download');
     console.log('Passed first full download with waiting update, corrupt map retry and offline save');
     console.log('Passed cache interruption, waiting tabs, offline restart, migration backup and rollback');

@@ -4,26 +4,34 @@ const paths=Object.keys(FILES);
 const pending=new Map();
 const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
-// A live request may use verified bytes even when disk quota is exhausted.
+// A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
 async function getFile(path,{requireStored=true}={}){
  const hash=key(FILES[path]);
  if(!pending.has(hash))pending.set(hash,loadFile(path).finally(()=>pending.delete(hash)));
  const result=await pending.get(hash);
- if(requireStored&&'writeError' in result)throw result.writeError;
+ if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
 async function loadFile(path){
- const item=FILES[path], cache=await caches.open(CACHE);
- const hit=await cache.match(key(item));
- if(hit)return {response:hit};
+ const item=FILES[path];
+ let cache,readFailure;
+ try{
+  cache=await caches.open(CACHE);
+  const hit=await cache.match(key(item));
+  if(hit)return {response:hit};
+ }catch(storageError){
+  // A failed lookup is not a miss. Leave any existing entry untouched.
+  readFailure={storageError};
+ }
  const response=await fetch(new URL(path.split('/').map(encodeURIComponent).join('/'),base),{cache:'no-cache'});
  if(!response.ok)throw Error('Download failed: '+path);
  const bytes=await response.clone().arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==item.hash)throw Error('Version mismatch: '+path);
+ if(readFailure)return {response,...readFailure};
  try{await cache.put(key(item),response.clone());}
- catch(writeError){return {response,writeError};}
+ catch(storageError){return {response,storageError};}
  return {response};
 }
 // Remember full-download mode separately from hash keys and player data.

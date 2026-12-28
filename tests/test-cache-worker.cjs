@@ -203,3 +203,54 @@ test('quota failure allows verified gameplay but cannot complete a download or i
   assert.equal(await read(),body);
   assert.equal(requests,4);
 });
+
+for(const failure of ['open','match']){
+  test('cache '+failure+' failure preserves verified online play and fails closed for offline use',async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const handlers={},entries=new Map();
+    const body='shell-v1';
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/html'};
+    let unavailable=true,content=body,requests=0;
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){
+        if(unavailable)throw Error('match unavailable');
+        return entries.get(url)?.clone();
+      },
+      async put(url,response){entries.set(url,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'index.html':item},URL,Response,crypto,
+      caches:{async open(){
+        if(unavailable&&failure==='open')throw Error('open unavailable');
+        return cache;
+      }},
+      async fetch(){requests++;return new Response(content);}
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope),respondWith:resolve
+    })).then(r=>r.text());
+    const install=()=>new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    const messages=[];
+    const download=()=>new Promise(resolve=>handlers.message({
+      data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+    }));
+    const [first,second]=await Promise.all([read(),read(),assert.rejects(install(),/unavailable/)]);
+    assert.deepEqual([first,second],[body,body]);
+    assert.equal(requests,1);
+    await download();
+    assert.match(messages.at(-1).error,/unavailable/);
+    assert.equal(entries.size,0);
+    content='shell-v2';
+    await assert.rejects(read(),/Version mismatch/);
+    unavailable=false;
+    content=body;
+    await download();
+    assert.equal(messages.at(-1).complete,true);
+    const before=requests;
+    await install();
+    assert.equal(await read(),body);
+    assert.equal(requests,before);
+  });
+}

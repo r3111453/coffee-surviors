@@ -43,3 +43,10 @@
 - Reproduced an on-demand map failing with QuotaExceededError despite a correct digest. Return verified bytes to live requests if Cache.put fails. Install and complete download still require persistence even on a shared request. No cache deletion, reload, save, lock, or game changes.
 - Local Node 4/4 and isolated Playwright Chromium 143 passed, including simulated quota failure and corrupt content. Also ran A/B/A with the deployed worker logic as A and candidate as B, synthetic files and actual local store/API modules. Two tabs, interrupt, migration backup, repeated login, offline map and rollback reads passed. Synthetic shell cold 287 ms/37869 HTTP body bytes, warm 199 ms/0, offline 893 ms/0 on candidate. See this commit's Actions for final Pages result.
 - Still need full-game Supermium measurements, safe retention policy, and handling unavailable old assets. This only addresses cache writes after verification. It does not restore missing offline files or guarantee space for future saves.
+
+### Unavailable cache reads during online play • 2026-12-28
+
+- Baseline cdb3b225 passed all three checks including Pages 52281935467. Live sw.js logic matched. The earlier town click timeout in 52244311103 did not recur.
+- Reproduced failures on both CacheStorage.open and Cache.match. A live request can now use network bytes only after the same SHA-256 check. Leave unreadable entries alone. Install and full download still reject storage failures. No change to saves, lock, activation, cache keys or game rules.
+- Local Node 6/6 and Chromium 143 synthetic gate passed. Also ran cdb3b225 worker A → candidate B → A with real local store/API modules and synthetic data. Two tabs, interrupted update, backup, repeated migration/login, offline map and rollback reads passed. Candidate-only fixture cold 277 ms / 38094 HTTP body bytes, warm 157 ms / 0, offline 1009 ms / 0. Read fault plus wrong bytes rejected, correct bytes recovered without reloading.
+- See this commit's push runs for deployment outcome. Still need real Supermium game timings, old-asset availability and safe retention. No recovery when both storage reads and network are unavailable.
