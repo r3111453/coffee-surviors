@@ -53,6 +53,12 @@ jobs:
         run: |
           python3 browser-platform/apply-pages-cache.py "$RUNNER_TEMP/pages-site"
           node --check "$RUNNER_TEMP/pages-site/sw.js"
+      - name: Require save compatibility and safe offline updates
+        timeout-minutes: 5
+        run: |
+          node tests/run-storage-browser.cjs
+          node --test tests/test-cache-worker.cjs
+          node tests/run-pages-cache.cjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/pages-site

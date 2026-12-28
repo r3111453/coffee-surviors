@@ -1,0 +1,160 @@
+// Real Service Worker lifecycle on an isolated loopback origin. No game credentials or assets.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const http=require('node:http');
+const os=require('node:os');
+const path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require('playwright');
+const platform=path.resolve(__dirname,'../browser-platform');
+const scope='/coffee-surviors/';
+const entry='offline-api-preview.html';
+const progress={hero:JSON.stringify({level:24,equipment:[7],items:[9],gold:361,quests:[1],unknown:{x:42}})};
+
+function stage(tmp,version){
+  const root=path.join(tmp,version);
+  fs.mkdirSync(path.join(root,'assets'),{recursive:true});
+  fs.writeFileSync(path.join(root,'.nojekyll'),'');
+  fs.writeFileSync(path.join(root,entry),'<!doctype html><html><head><title>'+version+'</title></head><body></body></html>');
+  fs.writeFileSync(path.join(root,'version.txt'),version);
+  fs.writeFileSync(path.join(root,'assets','a #%.txt'),'shared');
+  for(const file of ['local-store.mjs','local-api.mjs'])
+    fs.copyFileSync(path.join(platform,file),path.join(root,file));
+  execFileSync('python3',['-c','import runpy, sys, pathlib; runpy.run_path(sys.argv[1])["apply"](pathlib.Path(sys.argv[2]))',
+    path.join(platform,'apply-pages-cache.py'),root]);
+  const files=new Map();
+  for(const name of [entry,'version.txt','assets/a #%.txt','local-store.mjs','local-api.mjs','sw.js'])
+    files.set(name,fs.readFileSync(path.join(root,name)));
+  return files;
+}
+
+async function profile(page,operation){
+  return page.evaluate(async({operation,progress})=>{
+    const {openLocalStore}=await import('./local-store.mjs');
+    const {createLocalApi}=await import('./local-api.mjs');
+    const store=await openLocalStore();
+    const api=await createLocalApi({store,migrateDocument:doc=>{
+      if(operation==='interrupt')throw Error('simulated migration failure');
+      if(doc.schema)return {doc,changed:[]};
+      return {doc:{...doc,schema:'2'},changed:['schema']};
+    }});
+    const send=async(action,body,token)=>{
+      const response=await api.handle(new Request(new URL('api/'+action,location.href),{
+        method:action==='save'?'PUT':'POST',headers:{'x-session':token||''},body:JSON.stringify(body)
+      }),action);
+      if(!response.ok && operation!=='interrupt')throw Error(action+' failed: '+response.status);
+      return response.json();
+    };
+    try{
+      const credentials={name:'fixture',password:'cache-fixture-only'};
+      if(operation==='seed'){
+        const {token}=await send('register',credentials);
+        await send('save',{rev:0,doc:progress,wid:'fixture-01'},token);
+      }else if(operation!=='read')await send('login',credentials);
+      const {value:{doc,rev,migrationBackup}}=await store.read('local-profile');
+      return {doc,rev,backup:migrationBackup||null};
+    }finally{api.close();}
+  },{operation,progress});
+}
+
+async function update(page){
+  return page.evaluate(async()=>{
+    const reg=await navigator.serviceWorker.ready;
+    const result=new Promise(resolve=>{
+      reg.addEventListener('updatefound',()=>{
+        const worker=reg.installing;
+        worker.onstatechange=()=>{
+          if(['installed','redundant'].includes(worker.state))resolve(worker.state);
+        };
+      },{once:true});
+    });
+    await reg.update();
+    return result;
+  });
+}
+
+async function main(){
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'cache-gate-'));
+  let browser,server;
+  try{
+    const a=stage(tmp,'A'),b=stage(tmp,'B');
+    let site=a,corrupt=false,bytes=0;
+    server=http.createServer((req,res)=>{
+      const url=new URL(req.url,'http://localhost');
+      if(url.pathname==='/observer'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<title>observer</title>');return;}
+      const name=decodeURIComponent(url.pathname.slice(scope.length));
+      if(!url.pathname.startsWith(scope)||!site.has(name)){res.writeHead(404);res.end();return;}
+      const body=corrupt&&name==='version.txt'?Buffer.from('interrupted'):site.get(name);
+      bytes+=body.length;
+      res.writeHead(200,{'Content-Type':name===entry?'text/html; charset=utf-8':name.endsWith('js')?'text/javascript':'text/plain',
+        'Cache-Control':'no-cache'});
+      res.end(body);
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const url='http://127.0.0.1:'+server.address().port+scope+entry;
+    browser=await chromium.launch();
+    const ctx=await browser.newContext();
+    const open=async(label,version)=>{
+      const page=await ctx.newPage();
+      const before=bytes,started=performance.now();
+      await page.addInitScript(()=>{sessionStorage.boots=String(Number(sessionStorage.boots||0)+1);});
+      await page.goto(url);
+      assert.equal(await page.title(),version);
+      await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      console.log('Synthetic shell to controller',label,Math.round(performance.now()-started),'ms, HTTP body bytes',bytes-before);
+      return page;
+    };
+    const first=await open('cold','A');
+    const old={doc:progress,rev:1,backup:null};
+    assert.deepEqual(await profile(first,'seed'),old);
+    await first.evaluate(()=>{window.battleMarker=1;});
+    await first.locator('#coffee-offline-panel button').first().click();
+    await first.getByText(/完整下載完成/).waitFor();
+    const second=await open('warm','A');
+    assert.deepEqual(await profile(second,'read'),old);
+    site=b;
+    corrupt=true;
+    assert.equal(await update(first),'redundant');
+    assert.deepEqual(await profile(second,'interrupt'),old);
+    corrupt=false;
+    assert.equal(await update(first),'installed');
+    assert.equal(await first.evaluate(()=>sessionStorage.boots),'1');
+    assert.equal(await first.evaluate(()=>window.battleMarker),1);
+    await first.close();
+    const version=page=>page.evaluate(()=>fetch('./version.txt').then(r=>r.text()));
+    assert.equal(await version(second),'A');
+    assert.deepEqual(await profile(second,'read'),old);
+    // Observe activation from outside the registration scope without keeping a client alive.
+    const observer=await ctx.newPage();
+    await observer.goto(new URL('/observer',url).href);
+    const drain=async page=>{
+      await page.close();
+      await observer.waitForFunction(async prefix=>{
+        const r=await navigator.serviceWorker.getRegistration(prefix);
+        return r&&!r.waiting&&!r.installing&&r.active?.state==='activated';
+      },scope);
+    };
+    await drain(second);
+    await ctx.setOffline(true);
+    const next=await open('offline','B');
+    assert.equal(await version(next),'B');
+    assert.equal(await next.evaluate(()=>fetch('./assets/a%20%23%25.txt').then(r=>r.text())),'shared');
+    const migrated={rev:2,doc:{...progress,schema:'2'},backup:{rev:1,doc:progress}};
+    assert.deepEqual(await profile(next,'login'),migrated);
+    await next.reload();
+    assert.deepEqual(await profile(next,'login'),migrated);
+    await ctx.setOffline(false);
+    site=a;
+    assert.equal(await update(next),'installed');
+    await drain(next);
+    const previous=await open('rollback','A');
+    assert.equal(await version(previous),'A');
+    assert.deepEqual(await profile(previous,'read'),migrated);
+    console.log('Passed cache interruption, waiting tabs, offline restart, migration backup and rollback');
+  }finally{
+    await browser?.close();
+    server?.close();
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

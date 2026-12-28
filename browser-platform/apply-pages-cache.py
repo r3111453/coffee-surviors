@@ -16,7 +16,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  download.onclick=async()=>{
   download.disabled=true;
   try{
-   if(!navigator.serviceWorker.controller)throw Error('請重新整理後再試');
+   if(!navigator.serviceWorker.controller)throw Error('離線功能尚未就緒，請稍後再試。');
    const persistent=await navigator.storage?.persist?.().catch(()=>false);
    const channel=new MessageChannel();
    channel.port1.onmessage=({data})=>{
@@ -33,19 +33,8 @@ window.addEventListener('DOMContentLoaded',()=>{
 </script>
 <script>
 if ('serviceWorker' in navigator) {
- navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).then(async registration => {
-  if (!navigator.serviceWorker.controller && !sessionStorage.getItem('coffee-cache-reload')) {
-   await navigator.serviceWorker.ready;
-   if (!navigator.serviceWorker.controller) await new Promise(resolve => {
-    navigator.serviceWorker.addEventListener('controllerchange', resolve, {once:true});
-    setTimeout(resolve, 5000);
-   });
-   if (navigator.serviceWorker.controller) {
-    sessionStorage.setItem('coffee-cache-reload','1');
-    location.reload();
-   }
-  }
- }).catch(console.warn);
+ // Activation can finish during a battle. Never navigate a running client.
+ navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).catch(console.warn);
 }
 </script>'''
 
@@ -55,7 +44,7 @@ def apply(root):
         raise ValueError('Expected staged Pages directory')
     preview = root / 'offline-api-preview.html'
     html = preview.read_text(encoding='utf-8')
-    if html.count('</head>') != 1 or 'coffee-cache-reload' in html:
+    if html.count('</head>') != 1 or 'coffee-offline-panel' in html:
         raise ValueError('Unexpected preview')
     preview.write_text(html.replace('</head>', HOOK + '</head>'), encoding='utf-8')
     files = {}
