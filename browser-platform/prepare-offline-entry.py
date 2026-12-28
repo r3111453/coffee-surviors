@@ -119,6 +119,23 @@ def replace(match):
             raise SystemExit("Original API transport changed; review offline integration")
         module = module.removesuffix(".js") + "-offline.js"
         source = source.replace(transport, "function WR(){return globalThis.fetch.bind(globalThis)}", 1)
+        # Pages owns the worker. Keep install prompts (M4) without the legacy
+        # updater's second registration, startup wait or controller reload.
+        startup = 'Q7(),ec||v4(),I4()'
+        repair = 'async function Rb(a=!1){'
+        following = 'async function x4(a){'
+        if any(source.count(marker) != 1 for marker in (startup, repair, following)):
+            raise SystemExit("Original worker lifecycle changed; review offline build")
+        start, end = source.index(repair), source.index(following)
+        body = source[start:end]
+        if not (body.endswith('location.reload(),!0}') and
+                'navigator.serviceWorker.getRegistrations()' in body and
+                't.unregister()' in body and 'async function ' not in body[len(repair):]):
+            raise SystemExit("Original worker recovery changed; review offline build")
+        # A false result leaves the existing loading error and user retry path
+        # in charge. Never unregister other apps or reload on an asset timeout.
+        source = source[:start] + 'async function Rb(){return false}' + source[end:]
+        source = source.replace(startup, 'Q7(),ec||M4(),I4()', 1)
         # Use the original city's built-in solo mode, and leave multiplayer
         # chat onboarding/lobby selection out of this standalone deployment.
         solo_patches = (

@@ -243,16 +243,48 @@ async function main(){
      await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
      mark('original town entered');
      const captain=page.locator('#lobby-labels .lobby-name.npc').filter({hasText:'遠征隊長'});
-     const firstStage=page.locator('#stg-list .stg-card').filter({hasText:'普隆德拉原野'});
+     const firstStage=page.locator('#stg-list .stg-card:visible').filter({hasText:'普隆德拉原野'});
      const talk=page.getByRole('button',{name:/與隊長交談/});
      await captain.waitFor({timeout:25000});
-     if(!await firstStage.isVisible()&&!await talk.isVisible()){
-       const marker=await captain.boundingBox();
-       if(!marker)throw Error('First-stage entry marker not visible');
-       await page.mouse.click(marker.x+marker.width/2,marker.y+Math.min(35,marker.height+12));
+     // The proximity button is reused for different NPCs while the avatar walks.
+     // Wait for the town camera to settle before targeting or talking.
+     const challenge=page.locator('#npc-dialog:visible').filter({
+       has:page.locator('#npc-name').filter({hasText:/^Ms008\s*的挑戰$/})
+     });
+     const stableMarker=async()=>{
+       let last,stable=0;
+       const until=Date.now()+8000;
+       while(Date.now()<until){
+         const box=await captain.boundingBox();
+         if(box&&last&&Math.hypot(box.x-last.x,box.y-last.y)<1){
+           if(++stable>=3)return box;
+         }else stable=0;
+         last=box;
+         await page.waitForTimeout(150);
+       }
+       throw Error('Expedition captain marker did not settle');
+     };
+     for(const offset of [12,24,6]){
+       if(await firstStage.isVisible())break;
+       const marker=await stableMarker();
+       if(!await talk.isVisible()&&!await firstStage.isVisible()&&!await challenge.isVisible()){
+         await page.mouse.click(marker.x+marker.width/2,marker.y+marker.height+offset);
+       }
+       await firstStage.or(talk).or(challenge).first().waitFor({state:'visible',timeout:25000});
+       if(!await firstStage.isVisible()&&!await challenge.isVisible()){
+         await stableMarker();
+         if(await talk.isVisible()&&!await firstStage.isVisible()&&!await challenge.isVisible())
+           await talk.click({timeout:10000});
+       }
+       await firstStage.or(challenge).first().waitFor({state:'visible',timeout:10000});
+       if(await challenge.isVisible()){
+         // Only close this known optional encounter. Never accept an unrelated prompt.
+         await challenge.locator('#npc-options button:not(.primary)').filter({hasText:/^關閉$/}).click({timeout:5000});
+         await challenge.waitFor({state:'hidden',timeout:5000});
+         mark('closed adjacent Ms008 encounter through normal control');
+       }
      }
-     await firstStage.or(talk).first().waitFor({state:'visible',timeout:25000});
-     if(!await firstStage.isVisible())await talk.click({timeout:10000});
+     await firstStage.waitFor({state:'visible',timeout:10000});
      await firstStage.click({timeout:15000});
      mark('original first stage selected');
      await clickControl('#stg-go');

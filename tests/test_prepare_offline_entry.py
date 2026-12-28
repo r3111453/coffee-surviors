@@ -78,6 +78,9 @@ class OfflineEntryTest(unittest.TestCase):
         original = self.client / "build/main-fixture.js"
         source = 'function WR(){const a=nd();return a?a.fetch.bind(a):fetch}\nconst splash="/splash/geffen.jpg", mask="/splash/geffen-mask.svg";export {};'
         source += '\nlet $v=false;const $0=()=>$v, placeholder=0;class Fixture{async pickLobby(){if(this.picking||!this.net)return;}firstVisit(){for(const e of Pm){}}}function watch(){!c&&!a.dev&&a.id!=="dev"&&Uc()&&(mu=new HG());}'
+        source += ('\nQ7(),ec||v4(),I4();async function Rb(a=!1){'
+                   'for(const t of await navigator.serviceWorker.getRegistrations())await t.unregister();'
+                   'return location.reload(),!0}async function x4(a){}')
         original.write_text(source, encoding="utf-8")
         result = self.prepare("--with-local-client-transport")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -86,10 +89,25 @@ class OfflineEntryTest(unittest.TestCase):
         self.assertIn("function WR(){return globalThis.fetch.bind(globalThis)}", generated.read_text(encoding="utf-8"))
         self.assertIn('"./splash/geffen.jpg"', generated.read_text(encoding="utf-8"))
         self.assertIn('"./splash/geffen-mask.svg"', generated.read_text(encoding="utf-8"))
+        offline = generated.read_text(encoding="utf-8")
+        self.assertIn('Q7(),ec||M4(),I4()', offline)
+        self.assertIn('async function Rb(){return false}async function x4(a){}', offline)
+        self.assertNotIn('getRegistrations()', offline)
+        self.assertNotIn('location.reload()', offline)
         self.assertIn('const $0=()=>true,', generated.read_text(encoding="utf-8"))
         self.assertIn('firstVisit(){if($0())return;', generated.read_text(encoding="utf-8"))
         self.assertIn('async pickLobby(){if($0()||', generated.read_text(encoding="utf-8"))
         self.assertIn('await import("./build/main-fixture-offline.js")', self.preview.read_text(encoding="utf-8"))
+
+    def test_changed_worker_recovery_stops_offline_build(self):
+        original = self.client / "build/main-fixture.js"
+        original.write_text('function WR(){const a=nd();return a?a.fetch.bind(a):fetch}'
+                            'Q7(),ec||v4(),I4();async function Rb(a=!1){return true}'
+                            'async function x4(a){}', encoding="utf-8")
+        result = self.prepare("--with-local-client-transport")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Original worker recovery changed", result.stderr)
+        self.assertFalse((self.client / "build/main-fixture-offline.js").exists())
 
     def test_unknown_local_transport_rejected(self):
         result = self.prepare("--with-local-client-transport")
