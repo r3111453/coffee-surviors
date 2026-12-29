@@ -944,3 +944,60 @@ for(const scenario of ['waiting','staging','undiscovered','installing','wrong si
     assert.deepEqual(network,expected);
   });
 }
+
+for(const scenario of ['joined','stale','quota','busy']){
+  test('live map joins a manual download before update discovery: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/',body='map A';
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const active={},handlers={},entries=new Map(),calls=[],messages=[];
+    let release,entered;
+    const gate=new Promise(resolve=>{release=resolve;});
+    const started=new Promise(resolve=>{entered=resolve;});
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){
+        if(scenario==='quota')throw Error('storage full');
+        entries.set(key,response);
+      }
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active},serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'assets/map':item,'assets/twin':item},URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache}){
+        calls.push([url.href.slice(scope.length),cache]);
+        if(cache==='only-if-cached'){
+          entered();
+          await gate;
+          throw TypeError('miss');
+        }
+        if(cache==='no-store')return new Response(scenario==='stale'?'wrong':body);
+        return new Response('map B',{status:scenario==='busy'?503:200});
+      }
+    });
+    const bulk=new Promise(resolve=>handlers.message({
+      data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+    }));
+    // Join after the primary mismatch, while the local alias probe is pending.
+    assert.equal(await Promise.race([started.then(()=>true),bulk.then(()=>false)]),true);
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+'assets/map'),respondWith:resolve
+    })).then(r=>r.text());
+    const live=Promise.all([read(),read()]);
+    release();
+    if(scenario==='busy'||scenario==='stale')await assert.rejects(live,/Download failed|Version mismatch/);
+    else assert.deepEqual(await live,[body,body]);
+    await bulk;
+    if(scenario==='joined'){
+      assert.equal(messages.at(-1).complete,true);
+      assert.equal(await read(),body);
+      assert.equal(entries.size,2);
+    }else{
+      assert.match(messages.at(-1).error,scenario==='quota'?/storage full/:/Download failed|Version mismatch/);
+      assert.equal(entries.size,0);
+    }
+    const expected=[['assets/map','force-cache'],['assets/map','no-cache'],['assets/twin','only-if-cached']];
+    if(scenario!=='busy')expected.push(['assets/twin','no-store']);
+    assert.deepEqual(calls,expected);
+  });
+}

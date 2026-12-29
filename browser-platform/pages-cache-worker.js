@@ -8,8 +8,13 @@ const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(ite
 // Install and full download must still fail, including when sharing that request.
 async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached',bulkCache}={}){
  const hash=key(FILES[path]);
- if(!pending.has(hash))pending.set(hash,loadFile(path,probeHTTP,bulkCache).finally(()=>pending.delete(hash)));
- const result=await pending.get(hash);
+ let task=pending.get(hash);
+ if(!task){
+  task={live:!requireStored};
+  task.result=loadFile(path,probeHTTP,bulkCache,task).finally(()=>pending.delete(hash));
+  pending.set(hash,task);
+ }else if(!requireStored)task.live=true;
+ const result=await task.result;
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
@@ -72,7 +77,7 @@ async function networkAlias(path,aliases){
   }
  }
 }
-async function loadFile(path,probeHTTP,bulkCache){
+async function loadFile(path,probeHTTP,bulkCache,task){
  const item=FILES[path];
  let cache,readFailure;
  try{
@@ -115,15 +120,14 @@ async function loadFile(path,probeHTTP,bulkCache){
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
    if(probeHTTP&&lazy(path)){
-    // A live tab can see B's bytes before the browser discovers B's worker.
-    // Only the active worker may recover A on mismatch. Bulk downloads
-    // still require evidence of a replacement before trying the network.
-    const replaced=error.mismatch&&active&&active===self.serviceWorker&&
-     (!bulkCache||self.registration.installing||self.registration.waiting);
     if(!aliases){
      aliases=mediaAliases(path);
      response=await localAlias(path,aliases);
     }
+    // A live read can join a manual download even during the local probe.
+    // Check demand now. Bulk-only mismatches still need a known update.
+    const replaced=error.mismatch&&active&&active===self.serviceWorker&&
+     (task.live||self.registration.installing||self.registration.waiting);
     if(!response&&(error.missing||replaced))response=await networkAlias(path,aliases);
    }
    if(!response)throw error;
