@@ -207,6 +207,42 @@ async function main(){
     assert.deepEqual(assetRequests,['assets/map.txt','assets/map.txt']);
     assert.deepEqual(await profile(previous,'read'),migrated);
     await ctx.close();
+    // A worker can stop without a final port message or a redundant state.
+    // Lose only the first completion after real downloads and cache writes.
+    const silent=await browser.newContext();
+    site=new Map(a);
+    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+      const sendStatus=notify;
+      let drop=true;
+      notify=message=>{
+        if(drop&&message.complete){drop=false;return;}
+        sendStatus(message);
+      };`)]));
+    const stalled=await silent.newPage();
+    await stalled.clock.install();
+    await stalled.goto(url);
+    await stalled.evaluate(()=>{window.battleMarker=1;});
+    await stalled.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(stalled,'seed'),old);
+    const resumeButton=stalled.locator('#coffee-offline-panel button').first();
+    const progressLabel=stalled.locator('#coffee-offline-panel [role=status]');
+    await resumeButton.click();
+    await progressLabel.filter({hasText:/下載及驗證 7 \/ 7/}).waitFor({timeout:5000});
+    await stalled.clock.fastForward(120000);
+    assert.equal(await resumeButton.isDisabled(),true);
+    await stalled.clock.fastForward(61000);
+    assert.match(await progressLabel.textContent(),/未收到進度/);
+    assert.equal(await resumeButton.isEnabled(),true);
+    assetRequests.length=0;
+    await resumeButton.click();
+    await stalled.getByText(/完整下載完成/).waitFor({timeout:5000});
+    await stalled.clock.fastForward(181000);
+    assert.match(await progressLabel.textContent(),/完整下載完成/);
+    assert.deepEqual(assetRequests,[]);
+    assert.equal(await stalled.evaluate(()=>window.battleMarker),1);
+    assert.deepEqual(await profile(stalled,'read'),old);
+    await silent.close();
+    console.log('Passed silent download interruption and same-tab retry without media transfer');
 
     // A player begins a full download only after B is already waiting.
     const late=await browser.newContext();

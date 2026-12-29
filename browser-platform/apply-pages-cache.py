@@ -18,7 +18,17 @@ window.addEventListener('DOMContentLoaded',()=>{
  function fill(worker,label,type='coffee-download-all'){
   return new Promise((resolve,reject)=>{
    const channel=new MessageChannel();
+   // A worker may stop without becoming redundant. Bound silence only,
+   // never total download time. A retry joins any ongoing shared pass.
+   let timer,finished=false;
+   function watch(){
+    clearTimeout(timer);
+    timer=setTimeout(()=>finish(Error('3 分鐘未收到進度，背景下載可能仍在進行。')),180000);
+   }
    function finish(error,data){
+    if(finished)return;
+    finished=true;
+    clearTimeout(timer);
     worker.removeEventListener('statechange',changed);
     channel.port1.close();
     if(error)reject(error);
@@ -29,10 +39,17 @@ window.addEventListener('DOMContentLoaded',()=>{
    }
    worker.addEventListener('statechange',changed);
    channel.port1.onmessage=({data})=>{
+    if(finished)return;
     if(data.error)finish(Error(data.error));
     else if(data.complete)finish(null,data);
-    else status.textContent=label+data.done+' / '+data.total;
+    else{
+     watch();
+     status.textContent=label+data.done+' / '+data.total;
+    }
    };
+   channel.port1.onmessageerror=()=>finish(Error('無法讀取下載進度'));
+   if(worker.state==='redundant')return changed();
+   watch();
    try{worker.postMessage({type},[channel.port2]);}
    catch(e){finish(e);}
   });
