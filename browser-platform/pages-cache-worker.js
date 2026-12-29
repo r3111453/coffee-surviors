@@ -15,7 +15,11 @@ async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'on
 }
 async function verifiedResponse(url,path,options){
  const response=await fetch(url,options);
- if(!response.ok||response.status===206)throw Error('Download failed: '+path);
+ if(!response.ok||response.status===206){
+  const error=Error('Download failed: '+path);
+  if(response.status===404||response.status===410)error.missing=true;
+  throw error;
+ }
  const bytes=await response.clone().arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
@@ -23,19 +27,28 @@ async function verifiedResponse(url,path,options){
 }
 const fileURL=path=>new URL(path.split('/').map(encodeURIComponent).join('/'),base);
 // An old tab may have fetched identical media under another name before
-// control. Search only on failure, without extra network requests or a
+// control. Search only on failure, without building a
 // persistent reverse index. Never substitute a different type or digest.
-async function cachedAlias(path){
+async function recoverAlias(path,missing){
  const item=FILES[path];
- let probes=0;
+ let probes=0,first;
  for(const other of paths){
   const candidate=FILES[other];
   if(other===path||candidate.hash!==item.hash||candidate.type!==item.type||!lazy(other))continue;
+  first??=other;
   try{
    return await verifiedResponse(fileURL(other),path,{cache:'only-if-cached',mode:'same-origin'});
   }catch{
    if(++probes===2)break;
   }
+ }
+ // A removed URL can still have an identical sibling on the host.
+ // Try one only after local misses. Do not disturb another tab's HTTP
+ // copy or follow redirects. Keep the original failure if verification fails.
+ if(missing&&first){
+  try{
+   return await verifiedResponse(fileURL(first),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
+  }catch{}
  }
 }
 async function loadFile(path,probeHTTP,bulkCache){
@@ -70,7 +83,7 @@ async function loadFile(path,probeHTTP,bulkCache){
   const staging=bulkCache&&active&&active!==self.serviceWorker;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
-   if(probeHTTP&&lazy(path))response=await cachedAlias(path);
+   if(probeHTTP&&lazy(path))response=await recoverAlias(path,error.missing);
    if(!response)throw error;
   }
  }

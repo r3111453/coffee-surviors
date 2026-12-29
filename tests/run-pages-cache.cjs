@@ -413,7 +413,8 @@ async function main(){
     await partialLoss.close();
     // Only a different path for the same old media was loaded before control.
     const aliases=await browser.newContext();
-    site=stage(tmp,'C');
+    const c=stage(tmp,'C');
+    site=c;
     const pre=await aliases.newPage();
     await pre.goto(new URL('/observer',url).href);
     assert.equal(await pre.evaluate(async path=>(await fetch(path)).text(),scope+'assets/twin.txt'),'map-C');
@@ -436,6 +437,36 @@ async function main(){
     assert.deepEqual(await profile(switched,'read'),old);
     await aliases.close();
     console.log('Passed offline alias recovery in an old tab and subsequent switch');
+    // No local copy exists. A newer host removed an old path but still
+    // serves the same verified media at a second path in the old manifest.
+    const missing=await browser.newContext();
+    site=c;
+    const older=await missing.newPage();
+    await older.goto(url);
+    await older.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(older,'seed'),old);
+    site=new Map(b);
+    site.delete('assets/map.txt');
+    site.set('assets/twin.txt',c.get('assets/twin.txt'));
+    assert.equal(await update(older),'installed');
+    assetRequests.length=0;
+    assert.equal(await map(older),'map-C');
+    assert.deepEqual(assetRequests,['assets/twin.txt']);
+    await missing.setOffline(true);
+    assert.equal(await map(older),'map-C');
+    assert.deepEqual(await profile(older,'read'),old);
+    await missing.setOffline(false);
+    site=b;
+    const lossWatch=await missing.newPage();
+    await lossWatch.goto(new URL('/observer',url).href);
+    await drain(older,lossWatch);
+    const afterLoss=await missing.newPage();
+    await afterLoss.goto(url);
+    assert.equal(await version(afterLoss),'B');
+    assert.equal(await map(afterLoss),'map-B');
+    assert.deepEqual(await profile(afterLoss,'read'),old);
+    await missing.close();
+    console.log('Passed missing media recovery, offline reuse and waiting update');
     // The host may change before the browser discovers a new worker.
     const gap=await browser.newContext();
     site=a;

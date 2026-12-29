@@ -801,3 +801,42 @@ test('shell install verifies pre-control bytes and preserves active HTTP copies 
     assert.deepEqual(calls,expected);
   }
 });
+
+for(const scenario of ['missing','gone','partial','wrong','busy','offline']){
+  test('bounded same-origin media fallback: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const body='verified',item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const files={'assets/map':item,'build/copy':item,'assets/icon':{...item,type:'image/png'},
+      'assets/unrelated':{...item,hash:'other'},'assets/a #.txt':item,'assets/b':item};
+    const handlers={},entries=new Map(),network=[];
+    const cache={
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){entries.set(key,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache,mode,redirect}){
+        if(cache==='only-if-cached')throw TypeError('local miss');
+        network.push([url.href.slice(scope.length),cache,mode,redirect]);
+        if(scenario==='offline')throw TypeError('offline');
+        if(network.length===1)return new Response('',{status:scenario==='busy'?503:scenario==='gone'?410:404});
+        return new Response(scenario==='wrong'?'different':body,{status:scenario==='partial'?206:200});
+      }
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+'assets/map'),respondWith:resolve
+    })).then(r=>r.text());
+    if(['missing','gone'].includes(scenario)){
+      assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
+      assert.equal(await read(),body);
+      assert.equal(entries.size,1);
+    }else{
+      await assert.rejects(read(),scenario==='offline'?/offline/:/Download failed: assets\/map/);
+      assert.equal(entries.size,0);
+    }
+    const expected=[['assets/map','no-cache',undefined,undefined]];
+    if(!['busy','offline'].includes(scenario))expected.push(['assets/a%20%23.txt','no-store','same-origin','error']);
+    assert.deepEqual(network,expected);
+  });
+}
