@@ -35,24 +35,26 @@ const fileURL=path=>new URL(path.split('/').map(encodeURIComponent).join('/'),ba
 // persistent reverse index. Never substitute a different type or digest.
 async function recoverAlias(path,allowNetwork){
  const item=FILES[path];
- let probes=0,first;
+ const aliases=[];
  for(const other of paths){
   const candidate=FILES[other];
   if(other===path||candidate.hash!==item.hash||candidate.type!==item.type||!lazy(other))continue;
-  first??=other;
+  aliases.push(other);
   try{
    return await verifiedResponse(fileURL(other),path,{cache:'only-if-cached',mode:'same-origin'});
   }catch{
-   if(++probes===2)break;
+   if(aliases.length===2)break;
   }
  }
- // A removed or replaced URL can still have an identical sibling on the host.
- // Try one only after local misses. Do not disturb another tab's HTTP
- // copy or follow redirects. Keep the original failure if verification fails.
- if(allowNetwork&&first){
+ // Reuse only the two candidates already probed locally. Try the second
+ // URL only on an explicit removal, never on overload or invalid bytes.
+ if(!allowNetwork)return;
+ for(const alias of aliases){
   try{
-   return await verifiedResponse(fileURL(first),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
-  }catch{}
+   return await verifiedResponse(fileURL(alias),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
+  }catch(error){
+   if(!error.missing)return;
+  }
  }
 }
 async function loadFile(path,probeHTTP,bulkCache){

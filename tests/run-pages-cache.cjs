@@ -20,7 +20,7 @@ function stage(tmp,version){
   fs.writeFileSync(path.join(root,'assets','a #%.txt'),'shared');
   fs.writeFileSync(path.join(root,'assets','map.txt'),'map-'+version);
   fs.writeFileSync(path.join(root,'assets','test.wav'),Buffer.from([0,255,2,3,4,5]));
-  if(version==='C')fs.writeFileSync(path.join(root,'assets','twin.txt'),'map-C');
+  if(version==='C')for(const name of ['twin.txt','z.txt'])fs.writeFileSync(path.join(root,'assets',name),'map-C');
   for(const file of ['local-store.mjs','local-api.mjs'])
     fs.copyFileSync(path.join(platform,file),path.join(root,file));
   execFileSync('python3',['-c','import runpy, sys, pathlib; runpy.run_path(sys.argv[1])["apply"](pathlib.Path(sys.argv[2]))',
@@ -28,7 +28,7 @@ function stage(tmp,version){
   const files=new Map();
   for(const name of [entry,'version.txt','assets/a #%.txt','assets/test.wav','assets/map.txt','local-store.mjs','local-api.mjs','sw.js'])
     files.set(name,fs.readFileSync(path.join(root,name)));
-  if(version==='C')files.set('assets/twin.txt',fs.readFileSync(path.join(root,'assets/twin.txt')));
+  if(version==='C')for(const name of ['assets/twin.txt','assets/z.txt'])files.set(name,fs.readFileSync(path.join(root,name)));
   return files;
 }
 
@@ -480,8 +480,9 @@ async function main(){
     console.log('Passed offline alias recovery in an old tab and subsequent switch');
     // No local copy exists. A newer host removed an old path but still
     // serves the same verified media at a second path in the old manifest.
-    for(const phase of ['removed','changed','staging','undiscovered']){
-      const removed=phase==='removed';
+    for(const phase of ['removed','changed','staging','undiscovered','both removed']){
+      const both=phase==='both removed';
+      const removed=phase==='removed'||both;
       const missing=await browser.newContext();
       site=c;
       const older=await missing.newPage();
@@ -490,7 +491,8 @@ async function main(){
       assert.deepEqual(await profile(older,'seed'),old);
       site=new Map(b);
       if(removed)site.delete('assets/map.txt');
-      site.set('assets/twin.txt',c.get('assets/twin.txt'));
+      if(both)site.set('assets/z.txt',c.get('assets/z.txt'));
+      else site.set('assets/twin.txt',c.get('assets/twin.txt'));
       // Keep B installing while the current tab reads C's uncached map.
       let release;
       const requested=new Promise(resolve=>{versionRequested=resolve;});
@@ -513,7 +515,7 @@ async function main(){
         switching??=update(older);
         assert.equal(await switching,'installed');
       }
-      assert.deepEqual(assetRequests,removed?['assets/twin.txt']:['assets/map.txt','assets/twin.txt']);
+      assert.deepEqual(assetRequests,both?['assets/z.txt']:removed?['assets/twin.txt']:['assets/map.txt','assets/twin.txt']);
       await missing.setOffline(true);
       assert.equal(await map(older),'map-C');
       assert.deepEqual(await profile(older,'read'),old);

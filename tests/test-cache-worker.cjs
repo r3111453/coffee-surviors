@@ -813,12 +813,12 @@ test('shell install verifies pre-control bytes and preserves active HTTP copies 
   }
 });
 
-for(const scenario of ['missing','gone','partial','wrong','busy','offline']){
+for(const scenario of ['missing','gone','partial','wrong','busy','offline','two missing','two gone','all missing','last stale','last partial','alias busy']){
   test('bounded same-origin media fallback: '+scenario,async()=>{
     const scope='https://example.test/coffee-surviors/';
     const body='verified',item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
     const files={'assets/map':item,'build/copy':item,'assets/icon':{...item,type:'image/png'},
-      'assets/unrelated':{...item,hash:'other'},'assets/a #.txt':item,'assets/b':item};
+      'assets/unrelated':{...item,hash:'other'},'assets/a #.txt':item,'assets/b':item,'assets/c':item};
     const handlers={},entries=new Map(),network=[];
     const cache={
       async match(key){return entries.get(key)?.clone();},
@@ -832,13 +832,18 @@ for(const scenario of ['missing','gone','partial','wrong','busy','offline']){
         network.push([url.href.slice(scope.length),cache,mode,redirect]);
         if(scenario==='offline')throw TypeError('offline');
         if(network.length===1)return new Response('',{status:scenario==='busy'?503:scenario==='gone'?410:404});
+        if(network.length===2&&scenario==='alias busy')return new Response('',{status:503});
+        if(scenario==='all missing'||(network.length===2&&/^(two |last )/.test(scenario)))
+          return new Response('',{status:scenario==='two gone'?410:404});
+        if(scenario==='last stale')return new Response('changed');
+        if(scenario==='last partial')return new Response(body,{status:206});
         return new Response(scenario==='wrong'?'different':body,{status:scenario==='partial'?206:200});
       }
     });
     const read=()=>new Promise(resolve=>handlers.fetch({
       request:new Request(scope+'assets/map'),respondWith:resolve
     })).then(r=>r.text());
-    if(['missing','gone'].includes(scenario)){
+    if(['missing','gone','two missing','two gone'].includes(scenario)){
       assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
       assert.equal(await read(),body);
       assert.equal(entries.size,1);
@@ -848,6 +853,7 @@ for(const scenario of ['missing','gone','partial','wrong','busy','offline']){
     }
     const expected=[['assets/map','no-cache',undefined,undefined]];
     if(!['busy','offline'].includes(scenario))expected.push(['assets/a%20%23.txt','no-store','same-origin','error']);
+    if(/^(two |all |last )/.test(scenario))expected.push(['assets/b','no-store','same-origin','error']);
     assert.deepEqual(network,expected);
   });
 }
