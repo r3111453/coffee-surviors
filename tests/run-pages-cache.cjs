@@ -205,6 +205,12 @@ async function main(){
       return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];
     });
     assert.deepEqual(partial,[206,'bytes 1-3/6',255,2,3]);
+    // A resumed media request must not escape the active release when offline.
+    const resumedAudio=await next.evaluate(async()=>{
+      const response=await fetch('./assets/test.wav',{headers:{Range:'bytes=1-3','If-Range':'"older"'}});
+      return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];
+    });
+    assert.deepEqual(resumedAudio,[200,null,0,255,2,3,4,5]);
     assert.equal(bytes,beforeRange);
     const migrated={rev:2,doc:{...progress,schema:'2'},backup:{rev:1,doc:progress}};
     assert.deepEqual(await profile(next,'login'),migrated);

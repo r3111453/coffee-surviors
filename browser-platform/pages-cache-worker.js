@@ -276,13 +276,20 @@ self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Media elements request byte slices even when all audio is available offline.
 // Keep only verified whole files in Cache Storage, never partial responses.
 function audioRange(path,headers){
- if(!FILES[path].type.startsWith('audio/')||headers.has('if-range'))return;
+ if(!FILES[path].type.startsWith('audio/'))return;
  const match=/^bytes=(\d*)-(\d*)$/i.exec(headers.get('range'));
  if(!match||(!match[1]&&!match[2]))return;
  const start=match[1]?Number(match[1]):null;
  const end=match[2]?Number(match[2]):null;
  if(start!==null&&end!==null&&end<start)return;
  return getFile(path,{requireStored:false}).then(async response=>{
+  // Never let a resume bypass the active version. Only a matching strong
+  // ETag on identity bytes can validate offsets. Otherwise restart with 200.
+  const validator=headers.get('if-range');
+  if(validator!==null&&(!/^"[^"]*"$/.test(validator)||
+     validator!==response.headers.get('etag')||response.headers.has('content-encoding'))){
+   return response.clone();
+  }
   const body=await response.clone().blob();
   const size=body.size;
   const first=start===null?Math.max(0,size-end):start;

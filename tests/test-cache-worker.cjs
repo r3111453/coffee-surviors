@@ -75,7 +75,7 @@ test('audio ranges share verified content and never replace the full cached body
     })},
     async fetch(){
       requests++;
-      return new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Encoding':'gzip'}});
+      return new Response(bytes,{headers:{'Content-Type':'audio/mpeg','Content-Encoding':'gzip',ETag:'"current"'}});
     }
   });
   const read=(range,extra={})=>{
@@ -86,7 +86,6 @@ test('audio ranges share verified content and never replace the full cached body
   };
   for(const range of ['bytes=0-1,3-4','bytes=-','items=1-','bytes=3-2'])
     assert.equal(read(range),undefined);
-  assert.equal(read('bytes=0-1',{'If-Range':'"old"'}),undefined);
   const cases=[['bytes=0-1',0,1],['bytes=2-',2,5],['bytes=-2',4,5],['bytes=4-99',4,5],['bytes=-99',0,5]];
   await Promise.all(cases.map(async([range,start,end])=>{
     const r=await read(range);
@@ -103,6 +102,18 @@ test('audio ranges share verified content and never replace the full cached body
     assert.equal(r.headers.get('Content-Range'),'bytes */6');
   }
   assert.deepEqual(Buffer.from(await (await read()).arrayBuffer()),bytes);
+  for(const validator of ['"old"','W/"current"','Wed, 21 Oct 2015 07:28:00 GMT']){
+    const full=await read('bytes=0-1',{'If-Range':validator});
+    assert.equal(full.status,200);
+    assert.equal(full.headers.get('Content-Range'),null);
+    assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes);
+  }
+  const cached=[...entries.values()][0];
+  assert.equal((await read('bytes=1-2',{'If-Range':'"current"'})).status,200);
+  cached.headers.delete('Content-Encoding');
+  const resumed=await read('bytes=1-2',{'If-Range':'"current"'});
+  assert.equal(resumed.status,206);
+  assert.deepEqual(Buffer.from(await resumed.arrayBuffer()),bytes.subarray(1,3));
   assert.equal(requests,1);
 });
 

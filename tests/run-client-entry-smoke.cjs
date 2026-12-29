@@ -283,10 +283,17 @@ async function main(){
        await firstStage.or(talk).or(challenge).first().waitFor({state:'visible',timeout:25000});
        if(!await firstStage.isVisible()&&!await challenge.isVisible()){
          await stableMarker();
-         if(await talk.isVisible()&&!await firstStage.isVisible()&&!await challenge.isVisible())
+         if(!await firstStage.isVisible()&&!await challenge.isVisible()){
+           // The avatar can briefly cross the captain's proximity while walking.
+           // Without a click there is no dialog to await. Re-aim on the next pass.
+           if(!await talk.isVisible()){
+             mark('captain prompt moved before interaction, retargeting');
+             continue;
+           }
            await talk.click({timeout:10000});
+         }
        }
-       await firstStage.or(challenge).first().waitFor({state:'visible',timeout:10000});
+       await firstStage.or(challenge).first().waitFor({state:'visible',timeout:25000});
        if(await challenge.isVisible()){
          await closeChallenge();
        }
