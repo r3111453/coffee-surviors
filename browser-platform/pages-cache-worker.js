@@ -22,37 +22,55 @@ async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'on
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
-// A retry joins the existing pass, so a server that never sends headers
-// can strand every tab even after the panel re-enables its button. Bound
-// only manual network waits, never an install, a live read or a slow body.
-async function fetchHeaders(url,path,options,task){
- if(!task?.manual||task.live||options.cache==='only-if-cached'||typeof AbortController==='undefined'){
-  return fetch(url,options);
+// A manual retry joins the existing pass. Bound silence, not total transfer
+// time. Keep the original response intact for Cache Storage and live readers.
+async function readFile(url,path,options,task){
+ const manual=task?.manual&&!task.live&&options.cache!=='only-if-cached'&&typeof AbortController!=='undefined';
+ const controller=manual?new AbortController():null;
+ let timer,reading=false;
+ function watch(){
+  if(timer!==undefined)clearTimeout(timer);
+  if(!task.live)timer=setTimeout(()=>{
+   // A game may have joined this digest since the last chunk.
+   if(!task.live)controller.abort();
+  },90000);
  }
- const controller=new AbortController();
- const timer=setTimeout(()=>{
-  // A game may have joined this digest while waiting for the host.
-  if(!task.live)controller.abort();
- },90000);
  try{
-  return await fetch(url,{...options,signal:controller.signal});
+  if(controller)watch();
+  const response=await fetch(url,controller?{...options,signal:controller.signal}:options);
+  if(!response.ok||response.status===206){
+   const error=Error('Download failed: '+path);
+   if(response.status===404||response.status===410)error.missing=true;
+   throw error;
+  }
+  const copy=response.clone();
+  if(controller){
+   clearTimeout(timer);
+   // Older browsers without streaming support retain the header-only limit.
+   if(!task.live&&copy.body?.pipeThrough&&typeof TransformStream!=='undefined'){
+    reading=true;
+    watch();
+    const stream=copy.body.pipeThrough(new TransformStream({
+     transform(chunk,sink){
+      if(chunk.byteLength)watch();
+      sink.enqueue(chunk);
+     }
+    }));
+    return {response,bytes:await new Response(stream).arrayBuffer()};
+   }
+  }
+  return {response,bytes:await copy.arrayBuffer()};
  }catch(error){
-  if(!controller.signal.aborted)throw error;
-  const timeout=Error('等待伺服器回應逾時：'+path);
+  if(!controller?.signal.aborted)throw error;
+  const timeout=Error((reading?'等待下載內容逾時：':'等待伺服器回應逾時：')+path);
   timeout.timedOut=true;
   throw timeout;
  }finally{
-  clearTimeout(timer);
+  if(controller)clearTimeout(timer);
  }
 }
 async function verifiedResponse(url,path,options,task){
- const response=await fetchHeaders(url,path,options,task);
- if(!response.ok||response.status===206){
-  const error=Error('Download failed: '+path);
-  if(response.status===404||response.status===410)error.missing=true;
-  throw error;
- }
- const bytes=await response.clone().arrayBuffer();
+ const {response,bytes}=await readFile(url,path,options,task);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(hash!==FILES[path].hash){
   const error=Error('Version mismatch: '+path);

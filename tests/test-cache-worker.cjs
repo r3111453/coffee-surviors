@@ -1135,3 +1135,41 @@ test('manual header deadline spares a live game joining the same digest',async()
   assert.equal(messages.at(-1).complete,true);
   assert.equal(entries.size,2);
 });
+
+test('live read joining after a partial body keeps the manual stream alive',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const item={hash:createHash('sha256').update('map').digest('hex'),type:'text/plain'};
+  let deadline,signal,stream,started,stored,requests=0,armed=0;
+  const pending=new Promise(resolve=>{started=resolve;});
+  const cache={async match(){},async put(key,response){stored=response;}};
+  const context=vm.createContext({
+    self:{registration:{scope},addEventListener(){}},
+    FILES:{'assets/map':item,'assets/twin':item},URL,Response,crypto,AbortController,TransformStream,
+    caches:{open:async()=>cache},
+    setTimeout(fn,ms){assert.equal(ms,90000);deadline=fn;if(++armed===3)started();return 1;},
+    clearTimeout(){deadline=null;},
+    async fetch(url,options){
+      requests++;
+      signal=options.signal;
+      return new Response(new ReadableStream({start(controller){
+        stream=controller;
+        controller.enqueue(Buffer.from('m'));
+      }}));
+    }
+  });
+  vm.runInContext(source,context);
+  const bulk=vm.runInContext("getFile('assets/map',{manual:true})",context);
+  // Deadlines for headers, body start and the first non-empty chunk.
+  assert.equal(await Promise.race([pending.then(()=>true),bulk.then(()=>false)]),true);
+  assert.ok(stream&&deadline);
+  const live=vm.runInContext("getFile('assets/twin',{requireStored:false})",context);
+  deadline();
+  assert.equal(signal.aborted,false);
+  stream.enqueue(Buffer.from('ap'));
+  stream.close();
+  await bulk;
+  assert.equal(await (await live).text(),'map');
+  assert.equal(await stored.text(),'map');
+  assert.equal(requests,1);
+  assert.equal(deadline,null);
+});

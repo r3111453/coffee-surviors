@@ -91,7 +91,20 @@ async function main(){
       const name=decodeURIComponent(url.pathname.slice(scope.length));
       if(!url.pathname.startsWith(scope)||!site.has(name)){res.writeHead(404);res.end();return;}
       if(name.startsWith('assets/'))assetRequests.push(name);
-      if(stallMap&&name==='assets/map.txt')return;
+      if(name==='assets/map.txt'&&stallMap){
+        if(stallMap===true)return;
+        res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+        res.write('m');
+        if(stallMap==='body')return;
+        // Total duration exceeds the test deadline, each gap is shorter.
+        for(const byte of 'ap-A'){
+          await new Promise(resolve=>setTimeout(resolve,350));
+          if(res.destroyed)return;
+          res.write(byte);
+        }
+        res.end();
+        return;
+      }
       const body=name===corrupt?Buffer.from('interrupted'):site.get(name);
       if(name==='version.txt'&&holdVersion){
         versionRequested();
@@ -745,7 +758,7 @@ async function main(){
     assert.equal(await map(probe),'map-A');
     assert.deepEqual(await profile(probe,'read'),old);
     await fresh.close();
-    // Accelerate only the worker's header timeout. Leave the panel's
+    // Accelerate only the worker's inactivity timeout. Leave the panel's
     // independent three-minute silence watchdog on real time.
     const slowContext=await browser.newContext();
     site=new Map(a);
@@ -764,16 +777,20 @@ async function main(){
     await resumeDownload.click();
     await slowPage.getByText(/下載中斷.*逾時/).waitFor({timeout:7000});
     assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt']);
-    stallMap=false;
+    stallMap='body';
+    await resumeDownload.click();
+    await slowPage.getByText(/下載中斷.*內容逾時/).waitFor({timeout:7000});
+    assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt','assets/map.txt']);
+    stallMap='slow';
     await resumeDownload.click();
     await slowPage.getByText(/完整下載完成/).waitFor();
-    assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt','assets/map.txt','assets/test.wav']);
+    assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt','assets/map.txt','assets/map.txt','assets/test.wav']);
     assert.equal(await slowPage.evaluate(()=>window.battleMarker),1);
     await slowContext.setOffline(true);
     assert.equal(await map(slowPage),'map-A');
     assert.deepEqual(await profile(slowPage,'read'),old);
     await slowContext.close();
-    console.log("Passed stalled headers, incremental same-tab retry and offline save");
+    console.log("Passed stalled headers and body, slow chunks, incremental same-tab retry and offline save");
 
     console.log('Passed re-registration, media digest failure, incremental retry and offline save');
     console.log('Passed first-install shell loss, retry and offline entry');
