@@ -840,3 +840,51 @@ for(const scenario of ['missing','gone','partial','wrong','busy','offline']){
     assert.deepEqual(network,expected);
   });
 }
+
+for(const mode of ['cold','upgrade','failure']){
+  test('bound small shell pairs to first install and drain before rejection: '+mode,async()=>{
+    const scope='https://example.test/coffee-surviors/';
+    const handlers={},entries=new Map(),calls=[];
+    const bodies=['a','b','large','unknown','c','d','assets/map'];
+    const files=Object.fromEntries(bodies.map(path=>[path,{
+      hash:createHash('sha256').update(path).digest('hex'),type:'text/plain',
+      size:path==='large'?300000:path==='unknown'?undefined:1
+    }]));
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url);},
+      async put(url,response){entries.set(url,response);}
+    };
+    let release;
+    const held=new Promise(resolve=>{release=resolve;});
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:mode==='upgrade'},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url){
+        const path=url.href.slice(scope.length);
+        calls.push([path,entries.size]);
+        if(path==='a')await held;
+        if(path==='b'&&mode==='failure')throw Error('interrupted');
+        return new Response(path);
+      }
+    });
+    let settled=false;
+    const install=new Promise(resolve=>handlers.install({waitUntil:resolve})).finally(()=>{settled=true;});
+    install.catch(()=>{});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(settled,false);
+    // A failed force-cache probe is retried once with no-cache.
+    const expected={upgrade:['a'],cold:['a','b'],failure:['a','b','b']};
+    assert.deepEqual(calls,expected[mode].map(path=>[path,0]));
+    release();
+    if(mode==='failure'){
+      await assert.rejects(install,/interrupted/);
+      assert.equal(entries.size,1);
+      assert.equal(calls.some(([path])=>path!=='a'&&path!=='b'),false);
+    }else{
+      await install;
+      assert.deepEqual(calls.map(([path])=>path),bodies.slice(0,-1));
+      assert.deepEqual(calls.slice(2).map(([,size])=>size),mode==='upgrade'?[2,3,4,5]:[2,3,4,4]);
+    }
+  });
+}

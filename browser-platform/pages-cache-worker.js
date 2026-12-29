@@ -135,7 +135,20 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   // First install has no old worker to protect. Avoid a separate local
   // miss for every cold file, then revalidate only on failed verification.
   const probeHTTP=self.registration.active?'only-if-cached':'force-cache';
-  for(const path of shell)await getFile(path,{bulkCache,probeHTTP});
+  // Pair only small, known-size files on cold install. Keep large bundles,
+  // background updates and full media downloads sequential on low-end devices.
+  const small=path=>FILES[path]?.size<=256*1024;
+  const load=path=>getFile(path,{bulkCache,probeHTTP});
+  for(let i=0;i<shell.length;i++){
+   const path=shell[i];
+   if(self.registration.active||!small(path)||!small(shell[i+1])){
+    await load(path);
+    continue;
+   }
+   // Never let a sibling write outlive a rejected installation.
+   const pair=await Promise.allSettled([load(path),load(shell[++i])]);
+   for(const result of pair)if(result.status==='rejected')throw result.reason;
+  }
  }finally{
   cache=full?await restorePreference():await caches.open(CACHE);
  }
