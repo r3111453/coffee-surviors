@@ -241,6 +241,42 @@ async function main(){
     assert.equal(await map(resumed),'map-B');
     assert.deepEqual(await profile(resumed,'read'),old);
     await late.close();
+
+    // B's map was fetched outside the controlled page. The host goes away
+    // before the first full download, with A still serving a running game.
+    const staged=await browser.newContext();
+    site=a;
+    const stillActive=await staged.newPage();
+    await stillActive.goto(url);
+    await stillActive.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(stillActive,'seed'),old);
+    assert.equal(await map(stillActive),'map-A');
+    await stillActive.evaluate(async()=>Promise.all(['./assets/a%20%23%25.txt','./assets/test.wav']
+      .map(async path=>(await fetch(path)).arrayBuffer())));
+    site=b;
+    assert.equal(await update(stillActive),'installed');
+    const warmer=await staged.newPage();
+    await warmer.goto(new URL('/observer',url).href);
+    assert.equal(await warmer.evaluate(async path=>(await fetch(path,{cache:'reload'})).text(),
+      scope+'assets/map.txt'),'map-B');
+    assetRequests.length=0;
+    await staged.setOffline(true);
+    await stillActive.locator('#coffee-offline-panel button').first().click();
+    const outcome=stillActive.locator('#coffee-offline-panel [role=status]');
+    await outcome.filter({hasText:/完整下載完成|下載中斷/}).waitFor();
+    assert.match(await outcome.textContent(),/完整下載完成/);
+    assert.equal(await map(stillActive),'map-A');
+    assert.deepEqual(await profile(stillActive,'read'),old);
+    await drain(stillActive,warmer);
+    const offlineNext=await staged.newPage();
+    await offlineNext.goto(url);
+    assert.equal(await version(offlineNext),'B');
+    assert.equal(await map(offlineNext),'map-B');
+    assert.deepEqual(await profile(offlineNext,'read'),old);
+    assert.deepEqual(assetRequests,[]);
+    await staged.close();
+    console.log('Passed offline full download with waiting HTTP-only media');
+
     // Inject a failed Cache.put only in this isolated synthetic worker.
     const limited=await browser.newContext();
     site=new Map(a);

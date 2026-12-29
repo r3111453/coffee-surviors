@@ -239,8 +239,12 @@ async function fillCache(cache,known,manual){
     // A full-mode install may be repairing an evicted, unchanged asset.
     // Verify the HTTP copy locally before trying the replacement host.
     let probeHTTP=manual?null:'only-if-cached';
-    if(manual&&self.serviceWorker&&self.registration.active===self.serviceWorker){
-     probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
+    if(manual&&self.serviceWorker){
+     const {active,waiting}=self.registration;
+     // A waiting worker can receive a first full-download request after
+     // installation. Reuse verified HTTP bytes even if the host is offline.
+     if(waiting===self.serviceWorker)probeHTTP='only-if-cached';
+     else if(active===self.serviceWorker)probeHTTP=waiting?'only-if-cached':'force-cache';
     }
     await getFile(path,{probeHTTP,bulkCache:cache});
     changed=true;
