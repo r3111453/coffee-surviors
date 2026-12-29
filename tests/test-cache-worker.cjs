@@ -690,7 +690,9 @@ for(const scenario of ['live','manual','stale','partial','limit']){
     }
     assert.deepEqual(calls,[
       ['assets/map','only-if-cached','same-origin'],['assets/map','no-cache',undefined],
-      ['assets/first','only-if-cached','same-origin'],['splash/a%20%23%25.txt','only-if-cached','same-origin']
+      ['assets/first','only-if-cached','same-origin'],['splash/a%20%23%25.txt','only-if-cached','same-origin'],
+      // Waiting replacement and no usable local copy: one bounded network attempt.
+      ...(['stale','partial','limit'].includes(scenario)?[['assets/first','no-store','same-origin']]:[])
     ]);
   });
 }
@@ -886,5 +888,42 @@ for(const mode of ['cold','upgrade','failure']){
       assert.deepEqual(calls.map(([path])=>path),bodies.slice(0,-1));
       assert.deepEqual(calls.slice(2).map(([,size])=>size),mode==='upgrade'?[2,3,4,5]:[2,3,4,4]);
     }
+  });
+}
+
+for(const scenario of ['waiting','no update','installing','wrong sibling','partial sibling']){
+  test('changed media with no local copy: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/',body='map A';
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const active={},waiting=scenario==='no update'?null:{},handlers={},entries=new Map(),network=[];
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active,waiting},serviceWorker:scenario==='installing'?{}:active,
+        addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'assets/map':item,'assets/twin':item,'assets/extra':item},URL,Response,crypto,
+      caches:{open:async()=>({
+        async match(key){return entries.get(key)?.clone();},
+        async put(key,response){entries.set(key,response);}
+      })},
+      async fetch(url,{cache,mode,redirect}){
+        if(cache==='only-if-cached')throw TypeError('miss');
+        network.push([url.href.slice(scope.length),cache,mode,redirect]);
+        if(network.length===1)return new Response('map B');
+        return new Response(scenario==='wrong sibling'?'map B':body,{status:scenario==='partial sibling'?206:200});
+      }
+    });
+    const read=()=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+'assets/map'),respondWith:resolve
+    })).then(r=>r.text());
+    if(scenario==='waiting'){
+      assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
+      assert.equal(await read(),body);
+      assert.equal(entries.size,1);
+    }else{
+      await assert.rejects(read(),/Version mismatch: assets\/map/);
+      assert.equal(entries.size,0);
+    }
+    const expected=[['assets/map','no-cache',undefined,undefined]];
+    if(waiting&&scenario!=='installing')expected.push(['assets/twin','no-store','same-origin','error']);
+    assert.deepEqual(network,expected);
   });
 }

@@ -22,14 +22,18 @@ async function verifiedResponse(url,path,options){
  }
  const bytes=await response.clone().arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
- if(hash!==FILES[path].hash)throw Error('Version mismatch: '+path);
+ if(hash!==FILES[path].hash){
+  const error=Error('Version mismatch: '+path);
+  error.mismatch=true;
+  throw error;
+ }
  return response;
 }
 const fileURL=path=>new URL(path.split('/').map(encodeURIComponent).join('/'),base);
 // An old tab may have fetched identical media under another name before
 // control. Search only on failure, without building a
 // persistent reverse index. Never substitute a different type or digest.
-async function recoverAlias(path,missing){
+async function recoverAlias(path,allowNetwork){
  const item=FILES[path];
  let probes=0,first;
  for(const other of paths){
@@ -42,10 +46,10 @@ async function recoverAlias(path,missing){
    if(++probes===2)break;
   }
  }
- // A removed URL can still have an identical sibling on the host.
+ // A removed or replaced URL can still have an identical sibling on the host.
  // Try one only after local misses. Do not disturb another tab's HTTP
  // copy or follow redirects. Keep the original failure if verification fails.
- if(missing&&first){
+ if(allowNetwork&&first){
   try{
    return await verifiedResponse(fileURL(first),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
   }catch{}
@@ -83,7 +87,12 @@ async function loadFile(path,probeHTTP,bulkCache){
   const staging=bulkCache&&active&&active!==self.serviceWorker;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
-   if(probeHTTP&&lazy(path))response=await recoverAlias(path,error.missing);
+   if(probeHTTP&&lazy(path)){
+    // A waiting release may already serve B at A's URL. Only the active
+    // worker may recover A this way. Do not mask a corrupt update.
+    const replaced=error.mismatch&&active&&active===self.serviceWorker&&self.registration.waiting;
+    response=await recoverAlias(path,error.missing||replaced);
+   }
    if(!response)throw error;
   }
  }
