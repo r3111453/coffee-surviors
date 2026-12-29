@@ -63,7 +63,12 @@ async function loadFile(path,probeHTTP,bulkCache){
   }
  }
  if(!response){
-  try{response=await verifiedResponse(url,path,{cache:'no-cache'});}
+  // A replacement worker shares HTTP URLs with the active game. Keep
+  // its last HTTP copy intact even if a hash entry was evicted. Store
+  // new media only under its verified content key until activation.
+  const active=self.registration.active;
+  const staging=bulkCache&&lazy(path)&&active&&active!==self.serviceWorker;
+  try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
    if(probeHTTP&&lazy(path))response=await cachedAlias(path);
    if(!response)throw error;

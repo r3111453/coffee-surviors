@@ -360,6 +360,38 @@ async function main(){
     assert.equal(await map(newer),'map-B');
     assert.deepEqual(await profile(newer,'read'),old);
     await early.close();
+    // Losing just the A content entry leaves the full-download marker and
+    // an HTTP copy. B must not evict that last copy while A is still playing.
+    const partialLoss=await browser.newContext();
+    site=a;
+    const running=await partialLoss.newPage();
+    await running.goto(url);
+    await running.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(running,'seed'),old);
+    await running.locator('#coffee-offline-panel button').first().click();
+    await running.getByText(/完整下載完成/).waitFor();
+    const lossObserver=await partialLoss.newPage();
+    await lossObserver.goto(new URL('/observer',url).href);
+    assert.equal(await lossObserver.evaluate(async path=>
+      (await fetch(path,{cache:'reload'})).text(),scope+'assets/map.txt'),'map-A');
+    assert.equal(await running.evaluate(async part=>{
+      const cache=await caches.open('coffee-surviors-content-v1');
+      return cache.delete((await cache.keys()).find(request=>request.url.includes(part)));
+    },blocked),true);
+    site=b;
+    assetRequests.length=0;
+    assert.equal(await update(running),'installed');
+    assert.deepEqual(assetRequests,['assets/map.txt']);
+    await partialLoss.setOffline(true);
+    assert.equal(await map(running),'map-A');
+    assert.deepEqual(await profile(running,'read'),old);
+    await drain(running,lossObserver);
+    const recovered=await partialLoss.newPage();
+    await recovered.goto(url);
+    assert.equal(await version(recovered),'B');
+    assert.equal(await map(recovered),'map-B');
+    assert.deepEqual(await profile(recovered,'read'),old);
+    await partialLoss.close();
     // Only a different path for the same old media was loaded before control.
     const aliases=await browser.newContext();
     site=stage(tmp,'C');

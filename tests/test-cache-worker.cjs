@@ -346,7 +346,7 @@ test('active full download preserves pre-control media before and after update d
     }else{
       assert.match(messages.at(-1).error,/Version mismatch/);
       assert.equal(entries.size,0);
-      assert.deepEqual(calls,scenario==='stale'?['only-if-cached','no-cache']:['no-cache']);
+      assert.deepEqual(calls,scenario==='stale'?['only-if-cached','no-cache']:['no-store']);
     }
   }
 });
