@@ -22,11 +22,12 @@ async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'on
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
-// A manual retry joins the existing pass. Bound silence, not total transfer
-// time. Keep the original response intact for Cache Storage and live readers.
+// Bound silence for manual downloads and replacement installs. An update
+// that stops receiving bytes should release the installing slot for a retry.
+// Leave first installs and gameplay alone. Keep the original stream for cache.
 async function readFile(url,path,options,task){
- const manual=task?.manual&&!task.live&&options.cache!=='only-if-cached'&&typeof AbortController!=='undefined';
- const controller=manual?new AbortController():null;
+ const bounded=(task?.manual||task?.replacement)&&!task.live&&options.cache!=='only-if-cached'&&typeof AbortController!=='undefined';
+ const controller=bounded?new AbortController():null;
  let timer,reading=false;
  function watch(){
   if(timer!==undefined)clearTimeout(timer);
@@ -173,6 +174,7 @@ async function loadFile(path,probeHTTP,bulkCache,task){
   // its last HTTP copy intact even if a hash entry was evicted. Store
   // new files only under its verified content key until activation.
   const staging=bulkCache&&active&&active!==self.serviceWorker;
+  if(staging)task.replacement=true;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'},task);}
   catch(error){
    if(probeHTTP&&lazy(path)){

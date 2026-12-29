@@ -97,7 +97,7 @@ async function main(){
         res.write('m');
         if(stallMap==='body')return;
         // Total duration exceeds the test deadline, each gap is shorter.
-        for(const byte of 'ap-A'){
+        for(const byte of site.get(name).toString().slice(1)){
           await new Promise(resolve=>setTimeout(resolve,350));
           if(res.destroyed)return;
           res.write(byte);
@@ -761,11 +761,15 @@ async function main(){
     // Accelerate only the worker's inactivity timeout. Leave the panel's
     // independent three-minute silence watchdog on real time.
     const slowContext=await browser.newContext();
-    site=new Map(a);
-    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+    function accelerated(release){
+      const result=new Map(release);
+      result.set('sw.js',Buffer.concat([release.get('sw.js'),Buffer.from(`
       const schedule=self.setTimeout.bind(self);
       self.setTimeout=(fn,ms,...args)=>schedule(fn,ms===90000?800:ms,...args);
-    `)]));
+      `)]));
+      return result;
+    }
+    site=accelerated(a);
     const slowPage=await slowContext.newPage();
     await slowPage.goto(url);
     await slowPage.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -789,7 +793,39 @@ async function main(){
     await slowContext.setOffline(true);
     assert.equal(await map(slowPage),'map-A');
     assert.deepEqual(await profile(slowPage,'read'),old);
+    // A stalled full-mode replacement must release the installing slot.
+    // Keep A playable and retry only the unfinished B asset.
+    await slowContext.setOffline(false);
+    site=accelerated(b);
+    assetRequests.length=0;
+    for(const stall of [true,'body']){
+      stallMap=stall;
+      let timer;
+      try{
+        const deadline=new Promise((_,reject)=>{
+          timer=setTimeout(()=>reject(Error('replacement stalled: '+stall)),7000);
+        });
+        assert.equal(await Promise.race([update(slowPage),deadline]),'redundant');
+      }finally{clearTimeout(timer);}
+      assert.equal(await map(slowPage),'map-A');
+      assert.equal(await slowPage.evaluate(()=>window.battleMarker),1);
+      assert.deepEqual(await profile(slowPage,'read'),old);
+    }
+    stallMap='slow';
+    assert.equal(await update(slowPage),'installed');
+    assert.deepEqual(assetRequests,Array(3).fill('assets/map.txt'));
+    assert.equal(await map(slowPage),'map-A');
+    const slowObserver=await slowContext.newPage();
+    await slowObserver.goto(new URL('/observer',url).href);
+    await drain(slowPage,slowObserver);
+    const resumedSlow=await slowContext.newPage();
+    await slowContext.setOffline(true);
+    await resumedSlow.goto(url);
+    assert.equal(await resumedSlow.title(),'B');
+    assert.equal(await map(resumedSlow),'map-B');
+    assert.deepEqual(await profile(resumedSlow,'read'),old);
     await slowContext.close();
+    console.log('Passed stalled background replacement, slow retry and safe offline activation');
     console.log("Passed stalled headers and body, slow chunks, incremental same-tab retry and offline save");
 
     console.log('Passed re-registration, media digest failure, incremental retry and offline save');
