@@ -88,10 +88,11 @@ async function loadFile(path,probeHTTP,bulkCache){
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
    if(probeHTTP&&lazy(path)){
-    // The host can serve B before its install finishes. Only the active
-    // worker may recover A this way. Do not mask a corrupt update.
+    // A live tab can see B's bytes before the browser discovers B's worker.
+    // Only the active worker may recover A on mismatch. Bulk downloads
+    // still require evidence of a replacement before trying the network.
     const replaced=error.mismatch&&active&&active===self.serviceWorker&&
-     (self.registration.installing||self.registration.waiting);
+     (!bulkCache||self.registration.installing||self.registration.waiting);
     response=await recoverAlias(path,error.missing||replaced);
    }
    if(!response)throw error;

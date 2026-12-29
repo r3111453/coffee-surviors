@@ -444,7 +444,7 @@ async function main(){
     console.log('Passed offline alias recovery in an old tab and subsequent switch');
     // No local copy exists. A newer host removed an old path but still
     // serves the same verified media at a second path in the old manifest.
-    for(const phase of ['removed','changed','staging']){
+    for(const phase of ['removed','changed','staging','undiscovered']){
       const removed=phase==='removed';
       const missing=await browser.newContext();
       site=c;
@@ -459,7 +459,7 @@ async function main(){
       let release;
       const requested=new Promise(resolve=>{versionRequested=resolve;});
       if(phase==='staging')holdVersion=new Promise(resolve=>{release=resolve;});
-      const switching=update(older);
+      let switching=phase==='undiscovered'?null:update(older);
       try{
         if(holdVersion){
           // Wait for the install handler to fetch B's shell, not just updatefound.
@@ -468,12 +468,13 @@ async function main(){
             const reg=await navigator.serviceWorker.ready;
             return reg.installing?.state==='installing'&&!reg.waiting;
           }),true);
-        }else assert.equal(await switching,'installed');
+        }else if(switching)assert.equal(await switching,'installed');
         assetRequests.length=0;
         assert.equal(await map(older),'map-C');
       }finally{
         release?.();
         holdVersion=undefined;
+        switching??=update(older);
         assert.equal(await switching,'installed');
       }
       assert.deepEqual(assetRequests,removed?['assets/twin.txt']:['assets/map.txt','assets/twin.txt']);

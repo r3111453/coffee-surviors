@@ -318,12 +318,13 @@ test('active full download preserves pre-control media before and after update d
     vm.runInNewContext(source,{
       self:{registration:{scope,active,waiting},serviceWorker:scenario==='waiting'?waiting:active,
         addEventListener(type,fn){handlers[type]=fn;}},
-      FILES:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
+      FILES:scenario==='reject'?{[path]:item,'assets/twin':item}:{[path]:item},URL,Response,crypto,caches:{open:async()=>cache},
       async fetch(url,{cache}){
         calls.push(cache);
+        if(url.href===scope+'assets/twin'&&cache==='no-store')return new Response(body);
         if(cache==='force-cache'&&scenario==='normal')return new Response(body);
         if(cache==='no-cache'&&scenario==='refresh')return new Response(body);
-        return new Response(cache==='only-if-cached'&&scenario!=='stale'?body:'map-B');
+        return new Response(cache==='only-if-cached'&&scenario!=='stale'&&scenario!=='reject'?body:'map-B');
       }
     });
     await new Promise(resolve=>handlers.message({
@@ -336,7 +337,7 @@ test('active full download preserves pre-control media before and after update d
     }else if(scenario==='reject'){
       assert.match(messages.at(-1).error,/Version mismatch/);
       assert.equal(entries.size,0);
-      assert.deepEqual(calls,['force-cache','no-cache']);
+      assert.deepEqual(calls,['force-cache','no-cache','only-if-cached']);
     }else if(scenario==='active'){
       assert.equal(messages.at(-1).complete,true);
       assert.equal(entries.size,2);
@@ -891,12 +892,12 @@ for(const mode of ['cold','upgrade','failure']){
   });
 }
 
-for(const scenario of ['waiting','staging','no update','installing','wrong sibling','partial sibling']){
+for(const scenario of ['waiting','staging','undiscovered','installing','wrong sibling','partial sibling']){
   test('changed media with no local copy: '+scenario,async()=>{
     const scope='https://example.test/coffee-surviors/',body='map A';
     const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
     const active={},installing=scenario==='staging'?{}:null;
-    const waiting=scenario==='no update'||installing?null:{},handlers={},entries=new Map(),network=[];
+    const waiting=scenario==='undiscovered'||installing?null:{},handlers={},entries=new Map(),network=[];
     vm.runInNewContext(source,{
       self:{registration:{scope,active,waiting,installing},serviceWorker:scenario==='installing'?{}:active,
         addEventListener(type,fn){handlers[type]=fn;}},
@@ -915,7 +916,7 @@ for(const scenario of ['waiting','staging','no update','installing','wrong sibli
     const read=()=>new Promise(resolve=>handlers.fetch({
       request:new Request(scope+'assets/map'),respondWith:resolve
     })).then(r=>r.text());
-    if(scenario==='waiting'||scenario==='staging'){
+    if(scenario==='waiting'||scenario==='staging'||scenario==='undiscovered'){
       assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
       assert.equal(await read(),body);
       assert.equal(entries.size,1);
@@ -924,7 +925,7 @@ for(const scenario of ['waiting','staging','no update','installing','wrong sibli
       assert.equal(entries.size,0);
     }
     const expected=[['assets/map','no-cache',undefined,undefined]];
-    if((waiting||installing)&&scenario!=='installing')expected.push(['assets/twin','no-store','same-origin','error']);
+    if(scenario!=='installing')expected.push(['assets/twin','no-store','same-origin','error']);
     assert.deepEqual(network,expected);
   });
 }
