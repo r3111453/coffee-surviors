@@ -139,7 +139,8 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  const bulkCache=shell.length?await caches.open(CACHE):null;
  // A shell write can evict a previous full-download preference before the
  // inventory. Restore it even on failure so a retry still requires all media.
- const full=bulkCache&&self.registration.active&&await bulkCache.match(fullMode);
+ // A prior full download can outlive the worker registration.
+ const full=bulkCache&&await bulkCache.match(fullMode);
  let cache;
  try{
   // Reuse verified pre-control downloads and repair unchanged shell files.
@@ -169,7 +170,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  for(const path of shell){
   if(!known.has(key(FILES[path])))throw Error('Incomplete cache: '+path);
  }
- if(!self.registration.active)return;
+ if(!self.registration.active&&!known.has(fullMode))return;
  if(!known.has(fullMode)){
   // Earlier workers wrote no marker. Adopt only a complete set of lazy hashes.
   const assets=paths.filter(lazy);

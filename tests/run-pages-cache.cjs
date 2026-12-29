@@ -618,7 +618,31 @@ async function main(){
     await probe.goto(url);
     assert.equal(await probe.title(),'B');
     assert.equal(await version(probe),'B');
+    // Registration and Cache Storage have independent lifetimes. Exercise
+    // loss of just the registration in this disposable browser context.
+    assert.deepEqual(await profile(probe,'seed'),old);
+    await fresh.setOffline(false);
+    await probe.locator('#coffee-offline-panel button').first().click();
+    await probe.getByText(/完整下載完成/).waitFor();
+    await probe.goto(new URL('/observer',url).href);
+    assert.equal(await probe.evaluate(async prefix=>{
+      const registration=await navigator.serviceWorker.getRegistration(prefix);
+      return registration.unregister();
+    },scope),true);
+    site=a;
+    assetRequests.length=0;
+    corrupt='assets/map.txt';
+    assert.equal(await register(),'redundant','reject a corrupt map after registration loss');
+    corrupt='';
+    assert.equal(await register(),'activated');
+    assert.deepEqual(assetRequests,['assets/map.txt','assets/map.txt'],'reuse unchanged full-download media');
+    await fresh.setOffline(true);
+    await probe.goto(url);
+    assert.equal(await version(probe),'A');
+    assert.equal(await map(probe),'map-A');
+    assert.deepEqual(await profile(probe,'read'),old);
     await fresh.close();
+    console.log('Passed re-registration, media digest failure, incremental retry and offline save');
     console.log('Passed first-install shell loss, retry and offline entry');
     console.log('Passed active full download recovery and offline switch with pre-control map');
     console.log('Passed pre-control HTTP cache recovery and stale map replacement');

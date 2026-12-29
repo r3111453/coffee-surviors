@@ -556,8 +556,8 @@ test('full-mode update restores a marker lost while writing new media',async()=>
   assert.equal(await entries.get(marker).text(),'1');
 });
 
-for(const failure of ['none','shell','media','repair']){
-  test('shell writes cannot silently disable full mode, interruption: '+failure,async()=>{
+for(const active of [true,false])for(const failure of ['none','shell','media','repair']){
+  test((active?'update':'re-registration')+' shell writes cannot silently disable full mode, interruption: '+failure,async()=>{
     const scope='https://example.test/coffee-surviors/';
     const marker=scope+'__coffee_cache__/full-download-v1';
     const entries=new Map([[marker,new Response('1')]]),handlers={},network=[];
@@ -575,7 +575,7 @@ for(const failure of ['none','shell','media','repair']){
       }
     };
     vm.runInNewContext(source,{
-      self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
+      self:{registration:{scope,active},addEventListener(type,fn){handlers[type]=fn;}},
       FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
       async fetch(url){
         const path=url.href.slice(scope.length);
