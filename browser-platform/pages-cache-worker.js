@@ -195,7 +195,9 @@ async function fillCache(cache,known,manual){
     // The host may change even before an update is discovered. For ordinary
     // active downloads use one cache-first fetch, including on a cold miss.
     // With a known replacement, probe locally before contacting the new host.
-    let probeHTTP=null;
+    // A full-mode install may be repairing an evicted, unchanged asset.
+    // Verify the HTTP copy locally before trying the replacement host.
+    let probeHTTP=manual?null:'only-if-cached';
     if(manual&&self.serviceWorker&&self.registration.active===self.serviceWorker){
      probeHTTP=self.registration.waiting?'only-if-cached':'force-cache';
     }

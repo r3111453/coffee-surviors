@@ -122,7 +122,8 @@ test('adopt complete legacy downloads, reject interrupted lazy updates and reuse
     vm.runInNewContext(source,{
       self:{registration:{scope,active:entries.size>0},addEventListener(type,fn){handlers[type]=fn;}},
       FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
-      async fetch(url){
+      async fetch(url,{cache}){
+        if(cache==='only-if-cached')throw Error('HTTP cache miss');
         const path=url.href.slice(scope.length);
         network.push(path);
         return new Response(broken&&path==='assets/map'?'truncated':bodies[path]);
@@ -614,7 +615,8 @@ for(const phase of ['install','download']){
       vm.runInNewContext(source,{
         self:{registration:{scope,active:true},addEventListener(type,fn){handlers[type]=fn;}},
         FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
-        async fetch(url){
+        async fetch(url,{cache}){
+          if(cache==='only-if-cached')throw Error('HTTP cache miss');
           const path=url.href.slice(scope.length);
           network.push(path);
           return new Response(interrupted&&failure==='digest'&&path==='assets/b'?'bad':path);
@@ -723,3 +725,40 @@ for(const failure of ['open','match']){
     assert.equal(writes,0);
   });
 }
+
+test('full-mode install repairs missing media locally and never replaces stale HTTP bytes',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const marker=scope+'__coffee_cache__/full-download-v1';
+  const path='assets/terrain.png';
+  const hash=createHash('sha256').update('new').digest('hex');
+  const target=scope+'__coffee_cache__/'+hash+'/image%2Fpng';
+  for(const scenario of ['hit','stale','corrupt']){
+    const handlers={},calls=[],entries=new Map([[marker,new Response('1')]]);
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){entries.set(url,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:{}},serviceWorker:{},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{[path]:{hash,type:'image/png'}},URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,options){
+        calls.push([url.href,options.cache,options.mode]);
+        if(options.cache==='only-if-cached')return new Response(scenario==='hit'?'new':'old');
+        return new Response(scenario==='stale'?'new':'broken');
+      }
+    });
+    const install=new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    if(scenario==='corrupt'){
+      await assert.rejects(install,/Version mismatch/);
+      assert.equal(entries.has(target),false);
+    }else{
+      await install;
+      assert.equal(await entries.get(target).text(),'new');
+    }
+    const expected=[[scope+path,'only-if-cached','same-origin']];
+    if(scenario!=='hit')expected.push([scope+path,'no-store',undefined]);
+    assert.deepEqual(calls,expected);
+    assert.ok(entries.has(marker));
+  }
+});

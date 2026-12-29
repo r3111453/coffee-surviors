@@ -374,13 +374,22 @@ async function main(){
     await lossObserver.goto(new URL('/observer',url).href);
     assert.equal(await lossObserver.evaluate(async path=>
       (await fetch(path,{cache:'reload'})).text(),scope+'assets/map.txt'),'map-A');
-    assert.equal(await running.evaluate(async part=>{
+    // The unchanged file is unavailable on the host. Reuse its verified
+    // HTTP copy while still fetching the changed map without overwriting A.
+    const shared='assets/a #%.txt';
+    const sharedURL=scope+shared.split('/').map(encodeURIComponent).join('/');
+    assert.equal(await lossObserver.evaluate(async path=>
+      (await fetch(path,{cache:'reload'})).text(),sharedURL),'shared');
+    const sharedKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(a.get(shared)).digest('hex')+'/';
+    for(const key of [blocked,sharedKey])assert.equal(await running.evaluate(async part=>{
       const cache=await caches.open('coffee-surviors-content-v1');
       return cache.delete((await cache.keys()).find(request=>request.url.includes(part)));
-    },blocked),true);
+    },key),true);
     site=b;
+    corrupt=shared;
     assetRequests.length=0;
     assert.equal(await update(running),'installed');
+    corrupt='';
     assert.deepEqual(assetRequests,['assets/map.txt']);
     await partialLoss.setOffline(true);
     assert.equal(await map(running),'map-A');
@@ -390,6 +399,11 @@ async function main(){
     await recovered.goto(url);
     assert.equal(await version(recovered),'B');
     assert.equal(await map(recovered),'map-B');
+    assert.equal(await recovered.evaluate(async path=>{
+      const cache=await caches.open('coffee-surviors-content-v1');
+      const entry=(await cache.keys()).find(request=>request.url.includes(path));
+      return entry&&(await cache.match(entry)).text();
+    },sharedKey),'shared');
     assert.deepEqual(await profile(recovered,'read'),old);
     await partialLoss.close();
     // Only a different path for the same old media was loaded before control.
