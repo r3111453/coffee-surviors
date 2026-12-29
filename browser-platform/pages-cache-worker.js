@@ -30,25 +30,40 @@ async function verifiedResponse(url,path,options){
  return response;
 }
 const fileURL=path=>new URL(path.split('/').map(encodeURIComponent).join('/'),base);
-// An old tab may have fetched identical media under another name before
-// control. Search only on failure, without building a
-// persistent reverse index. Never substitute a different type or digest.
-async function recoverAlias(path,allowNetwork){
- const item=FILES[path];
- const aliases=[];
- for(const other of paths){
-  const candidate=FILES[other];
-  if(other===path||candidate.hash!==item.hash||candidate.type!==item.type||!lazy(other))continue;
-  aliases.push(other);
-  try{
-   return await verifiedResponse(fileURL(other),path,{cache:'only-if-cached',mode:'same-origin'});
-  }catch{
-   if(aliases.length===2)break;
+// Build only on demand. Keep duplicate media groups, not a full reverse
+// index or a scan of the entire manifest for every live miss during updates.
+let duplicates;
+function mediaAliases(path){
+ if(!duplicates){
+  const first=new Map();
+  duplicates=new Map();
+  for(const other of paths){
+   if(!lazy(other))continue;
+   const hash=FILES[other].hash;
+   if(!first.has(hash))first.set(hash,other);
+   else if(!duplicates.has(hash))duplicates.set(hash,[first.get(hash),other]);
+   else duplicates.get(hash).push(other);
   }
  }
- // Reuse only the two candidates already probed locally. Try the second
- // URL only on an explicit removal, never on overload or invalid bytes.
- if(!allowNetwork)return;
+ const item=FILES[path],aliases=[];
+ for(const other of duplicates.get(item.hash)??[]){
+  if(other===path||FILES[other].type!==item.type)continue;
+  aliases.push(other);
+  if(aliases.length===2)break;
+ }
+ return aliases;
+}
+async function localAlias(path,aliases){
+ for(const alias of aliases){
+  try{
+   return await verifiedResponse(fileURL(alias),path,{cache:'only-if-cached',mode:'same-origin'});
+  }catch{
+   // Missing, stale or partial. Never serve unverified bytes.
+  }
+ }
+}
+// Try the second URL only on explicit removal, never on overload or invalid bytes.
+async function networkAlias(path,aliases){
  for(const alias of aliases){
   try{
    return await verifiedResponse(fileURL(alias),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
@@ -81,11 +96,20 @@ async function loadFile(path,probeHTTP,bulkCache){
    // Miss, stale bytes or unsupported cache mode. Verify the host response below.
   }
  }
+ // Once a replacement is known, the host may no longer serve this tab's
+ // version. Try pre-control HTTP copies before downloading different bytes.
+ // Keep ordinary cold fetches and bulk downloads on their original path.
+ let aliases;
+ const active=self.registration.active;
+ if(!response&&!bulkCache&&probeHTTP&&active&&active===self.serviceWorker&&
+    (self.registration.installing||self.registration.waiting)&&lazy(path)){
+  aliases=mediaAliases(path);
+  response=await localAlias(path,aliases);
+ }
  if(!response){
   // A replacement worker shares HTTP URLs with the active game. Keep
   // its last HTTP copy intact even if a hash entry was evicted. Store
   // new files only under its verified content key until activation.
-  const active=self.registration.active;
   const staging=bulkCache&&active&&active!==self.serviceWorker;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
@@ -95,7 +119,11 @@ async function loadFile(path,probeHTTP,bulkCache){
     // still require evidence of a replacement before trying the network.
     const replaced=error.mismatch&&active&&active===self.serviceWorker&&
      (!bulkCache||self.registration.installing||self.registration.waiting);
-    response=await recoverAlias(path,error.missing||replaced);
+    if(!aliases){
+     aliases=mediaAliases(path);
+     response=await localAlias(path,aliases);
+    }
+    if(!response&&(error.missing||replaced))response=await networkAlias(path,aliases);
    }
    if(!response)throw error;
   }

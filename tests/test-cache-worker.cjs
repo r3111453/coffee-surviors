@@ -651,7 +651,7 @@ for(const phase of ['install','download']){
   }
 }
 
-for(const scenario of ['live','manual','stale','partial','limit']){
+for(const scenario of ['live','staging','manual','stale','partial','limit']){
   test('recover pre-control aliases only from matching local media: '+scenario,async()=>{
     const scope='https://example.test/coffee-surviors/';
     const body='old map',item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
@@ -668,7 +668,8 @@ for(const scenario of ['live','manual','stale','partial','limit']){
       entries.set(scope+'__coffee_cache__/different/text%2Fplain',new Response('other'));
     }
     vm.runInNewContext(source,{
-      self:{registration:{scope,active,waiting:{}},serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
+      self:{registration:{scope,active,...(scenario==='staging'?{installing:{}}:{waiting:{}})},
+        serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
       FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
       async fetch(url,{cache,mode}){
         const path=url.href.slice(scope.length);
@@ -690,7 +691,7 @@ for(const scenario of ['live','manual','stale','partial','limit']){
       }));
       assert.equal(messages.at(-1).complete,true);
       assert.equal(await read(),body);
-    }else if(scenario==='live'){
+    }else if(scenario==='live'||scenario==='staging'){
       assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
       assert.equal(await read(),body);
     }else{
@@ -698,10 +699,11 @@ for(const scenario of ['live','manual','stale','partial','limit']){
       assert.equal(entries.size,0);
     }
     assert.deepEqual(calls,[
-      ['assets/map','only-if-cached','same-origin'],['assets/map','no-cache',undefined],
+      ['assets/map','only-if-cached','same-origin'],
+      ...(scenario==='manual'?[['assets/map','no-cache',undefined]]:[]),
       ['assets/first','only-if-cached','same-origin'],['splash/a%20%23%25.txt','only-if-cached','same-origin'],
       // Waiting replacement and no usable local copy: one bounded network attempt.
-      ...(['stale','partial','limit'].includes(scenario)?[['assets/first','no-store','same-origin']]:[])
+      ...(['stale','partial','limit'].includes(scenario)?[['assets/map','no-cache',undefined],['assets/first','no-store','same-origin']]:[])
     ]);
   });
 }

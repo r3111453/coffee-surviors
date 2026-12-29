@@ -499,31 +499,36 @@ async function main(){
     assert.deepEqual(await profile(recovered,'read'),old);
     await partialLoss.close();
     // Only a different path for the same old media was loaded before control.
-    const aliases=await browser.newContext();
     const c=stage(tmp,'C');
-    site=c;
-    const pre=await aliases.newPage();
-    await pre.goto(new URL('/observer',url).href);
-    assert.equal(await pre.evaluate(async path=>(await fetch(path)).text(),scope+'assets/twin.txt'),'map-C');
-    const player=await aliases.newPage();
-    await player.goto(url);
-    await player.waitForFunction(()=>!!navigator.serviceWorker.controller);
-    assert.deepEqual(await profile(player,'seed'),old);
-    site=b;
-    assert.equal(await update(player),'installed');
-    assetRequests.length=0;
-    await aliases.setOffline(true);
-    assert.equal(await map(player),'map-C');
-    assert.deepEqual(await profile(player,'read'),old);
-    await aliases.setOffline(false);
-    assert.deepEqual(assetRequests,[]);
-    await drain(player,pre);
-    const switched=await aliases.newPage();
-    await switched.goto(url);
-    assert.equal(await map(switched),'map-B');
-    assert.deepEqual(await profile(switched,'read'),old);
-    await aliases.close();
-    console.log('Passed offline alias recovery in an old tab and subsequent switch');
+    for(const offline of [true,false]){
+      const aliases=await browser.newContext();
+      site=c;
+      const pre=await aliases.newPage();
+      await pre.goto(new URL('/observer',url).href);
+      assert.equal(await pre.evaluate(async path=>(await fetch(path)).text(),scope+'assets/twin.txt'),'map-C');
+      const player=await aliases.newPage();
+      await player.goto(url);
+      await player.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      assert.deepEqual(await profile(player,'seed'),old);
+      site=b;
+      assert.equal(await update(player),'installed');
+      assetRequests.length=0;
+      await aliases.setOffline(offline);
+      assert.equal(await map(player),'map-C');
+      assert.deepEqual(assetRequests,[],'a waiting release must not cause a replacement map download');
+      await aliases.setOffline(true);
+      assert.equal(await map(player),'map-C');
+      assert.deepEqual(await profile(player,'read'),old);
+      await aliases.setOffline(false);
+      assert.deepEqual(assetRequests,[]);
+      await drain(player,pre);
+      const switched=await aliases.newPage();
+      await switched.goto(url);
+      assert.equal(await map(switched),'map-B');
+      assert.deepEqual(await profile(switched,'read'),old);
+      await aliases.close();
+    }
+    console.log('Passed online and offline alias recovery in an old tab and subsequent switch');
     // No local copy exists. A newer host removed an old path but still
     // serves the same verified media at a second path in the old manifest.
     for(const phase of ['removed','changed','staging','undiscovered','both removed']){
