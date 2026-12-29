@@ -88,9 +88,10 @@ async function loadFile(path,probeHTTP,bulkCache){
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
    if(probeHTTP&&lazy(path)){
-    // A waiting release may already serve B at A's URL. Only the active
+    // The host can serve B before its install finishes. Only the active
     // worker may recover A this way. Do not mask a corrupt update.
-    const replaced=error.mismatch&&active&&active===self.serviceWorker&&self.registration.waiting;
+    const replaced=error.mismatch&&active&&active===self.serviceWorker&&
+     (self.registration.installing||self.registration.waiting);
     response=await recoverAlias(path,error.missing||replaced);
    }
    if(!response)throw error;

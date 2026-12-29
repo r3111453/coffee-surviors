@@ -84,13 +84,18 @@ async function main(){
     const a=stage(tmp,'A'),b=stage(tmp,'B');
     let site=a,corrupt='',bytes=0;
     const assetRequests=[];
-    server=http.createServer((req,res)=>{
+    let holdVersion,versionRequested;
+    server=http.createServer(async(req,res)=>{
       const url=new URL(req.url,'http://localhost');
       if(url.pathname==='/observer'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<title>observer</title>');return;}
       const name=decodeURIComponent(url.pathname.slice(scope.length));
       if(!url.pathname.startsWith(scope)||!site.has(name)){res.writeHead(404);res.end();return;}
       if(name.startsWith('assets/'))assetRequests.push(name);
       const body=name===corrupt?Buffer.from('interrupted'):site.get(name);
+      if(name==='version.txt'&&holdVersion){
+        versionRequested();
+        await holdVersion;
+      }
       bytes+=body.length;
       res.writeHead(200,{'Content-Type':name===entry?'text/html; charset=utf-8':name.endsWith('js')?'text/javascript':'text/plain',
         'Cache-Control':'no-cache'});
@@ -439,7 +444,8 @@ async function main(){
     console.log('Passed offline alias recovery in an old tab and subsequent switch');
     // No local copy exists. A newer host removed an old path but still
     // serves the same verified media at a second path in the old manifest.
-    for(const removed of [true,false]){
+    for(const phase of ['removed','changed','staging']){
+      const removed=phase==='removed';
       const missing=await browser.newContext();
       site=c;
       const older=await missing.newPage();
@@ -449,9 +455,27 @@ async function main(){
       site=new Map(b);
       if(removed)site.delete('assets/map.txt');
       site.set('assets/twin.txt',c.get('assets/twin.txt'));
-      assert.equal(await update(older),'installed');
-      assetRequests.length=0;
-      assert.equal(await map(older),'map-C');
+      // Keep B installing while the current tab reads C's uncached map.
+      let release;
+      const requested=new Promise(resolve=>{versionRequested=resolve;});
+      if(phase==='staging')holdVersion=new Promise(resolve=>{release=resolve;});
+      const switching=update(older);
+      try{
+        if(holdVersion){
+          // Wait for the install handler to fetch B's shell, not just updatefound.
+          await Promise.race([requested,switching]);
+          assert.equal(await older.evaluate(async()=>{
+            const reg=await navigator.serviceWorker.ready;
+            return reg.installing?.state==='installing'&&!reg.waiting;
+          }),true);
+        }else assert.equal(await switching,'installed');
+        assetRequests.length=0;
+        assert.equal(await map(older),'map-C');
+      }finally{
+        release?.();
+        holdVersion=undefined;
+        assert.equal(await switching,'installed');
+      }
       assert.deepEqual(assetRequests,removed?['assets/twin.txt']:['assets/map.txt','assets/twin.txt']);
       await missing.setOffline(true);
       assert.equal(await map(older),'map-C');

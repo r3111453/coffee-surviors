@@ -891,13 +891,14 @@ for(const mode of ['cold','upgrade','failure']){
   });
 }
 
-for(const scenario of ['waiting','no update','installing','wrong sibling','partial sibling']){
+for(const scenario of ['waiting','staging','no update','installing','wrong sibling','partial sibling']){
   test('changed media with no local copy: '+scenario,async()=>{
     const scope='https://example.test/coffee-surviors/',body='map A';
     const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
-    const active={},waiting=scenario==='no update'?null:{},handlers={},entries=new Map(),network=[];
+    const active={},installing=scenario==='staging'?{}:null;
+    const waiting=scenario==='no update'||installing?null:{},handlers={},entries=new Map(),network=[];
     vm.runInNewContext(source,{
-      self:{registration:{scope,active,waiting},serviceWorker:scenario==='installing'?{}:active,
+      self:{registration:{scope,active,waiting,installing},serviceWorker:scenario==='installing'?{}:active,
         addEventListener(type,fn){handlers[type]=fn;}},
       FILES:{'assets/map':item,'assets/twin':item,'assets/extra':item},URL,Response,crypto,
       caches:{open:async()=>({
@@ -914,7 +915,7 @@ for(const scenario of ['waiting','no update','installing','wrong sibling','parti
     const read=()=>new Promise(resolve=>handlers.fetch({
       request:new Request(scope+'assets/map'),respondWith:resolve
     })).then(r=>r.text());
-    if(scenario==='waiting'){
+    if(scenario==='waiting'||scenario==='staging'){
       assert.deepEqual(await Promise.all([read(),read()]),[body,body]);
       assert.equal(await read(),body);
       assert.equal(entries.size,1);
@@ -923,7 +924,7 @@ for(const scenario of ['waiting','no update','installing','wrong sibling','parti
       assert.equal(entries.size,0);
     }
     const expected=[['assets/map','no-cache',undefined,undefined]];
-    if(waiting&&scenario!=='installing')expected.push(['assets/twin','no-store','same-origin','error']);
+    if((waiting||installing)&&scenario!=='installing')expected.push(['assets/twin','no-store','same-origin','error']);
     assert.deepEqual(network,expected);
   });
 }
