@@ -500,7 +500,7 @@ async function main(){
     await partialLoss.close();
     // Only a different path for the same old media was loaded before control.
     const c=stage(tmp,'C');
-    for(const offline of [true,false]){
+    for(const mode of ['offline','online','download']){
       const aliases=await browser.newContext();
       site=c;
       const pre=await aliases.newPage();
@@ -513,7 +513,20 @@ async function main(){
       site=b;
       assert.equal(await update(player),'installed');
       assetRequests.length=0;
-      await aliases.setOffline(offline);
+      if(mode==='download'){
+        // Only B's map remains at the original HTTP URL. C's verified
+        // twin and the shared media suffice to finish both versions.
+        for(const path of ['assets/map.txt','assets/a%20%23%25.txt','assets/test.wav']){
+          await pre.evaluate(async path=>(await fetch(path,{cache:'reload'})).arrayBuffer(),scope+path);
+        }
+        assetRequests.length=0;
+        await player.locator('#coffee-offline-panel button').first().click();
+        const result=player.locator('#coffee-offline-panel [role=status]');
+        await result.filter({hasText:/完整下載完成|下載中斷/}).waitFor();
+        assert.match(await result.textContent(),/完整下載完成/);
+        assert.deepEqual(assetRequests,[],'full download should reuse both local versions');
+      }
+      await aliases.setOffline(mode==='offline');
       assert.equal(await map(player),'map-C');
       assert.deepEqual(assetRequests,[],'a waiting release must not cause a replacement map download');
       await aliases.setOffline(true);

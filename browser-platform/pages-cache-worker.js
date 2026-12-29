@@ -98,10 +98,11 @@ async function loadFile(path,probeHTTP,bulkCache){
  }
  // Once a replacement is known, the host may no longer serve this tab's
  // version. Try pre-control HTTP copies before downloading different bytes.
- // Keep ordinary cold fetches and bulk downloads on their original path.
+ // Include manual downloads by this same active worker: they can share
+ // a pending read with gameplay. Never probe ahead for a replacement worker.
  let aliases;
  const active=self.registration.active;
- if(!response&&!bulkCache&&probeHTTP&&active&&active===self.serviceWorker&&
+ if(!response&&probeHTTP&&active&&active===self.serviceWorker&&
     (self.registration.installing||self.registration.waiting)&&lazy(path)){
   aliases=mediaAliases(path);
   response=await localAlias(path,aliases);
@@ -271,11 +272,11 @@ async function fillCache(cache,known,manual){
     // Verify the HTTP copy locally before trying the replacement host.
     let probeHTTP=manual?null:'only-if-cached';
     if(manual&&self.serviceWorker){
-     const {active,waiting}=self.registration;
+     const {active,waiting,installing}=self.registration;
      // A waiting worker can receive a first full-download request after
      // installation. Reuse verified HTTP bytes even if the host is offline.
      if(waiting===self.serviceWorker)probeHTTP='only-if-cached';
-     else if(active===self.serviceWorker)probeHTTP=waiting?'only-if-cached':'force-cache';
+     else if(active===self.serviceWorker)probeHTTP=(waiting||installing)?'only-if-cached':'force-cache';
     }
     await getFile(path,{probeHTTP,bulkCache:cache});
     changed=true;

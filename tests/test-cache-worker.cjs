@@ -651,7 +651,7 @@ for(const phase of ['install','download']){
   }
 }
 
-for(const scenario of ['live','staging','manual','stale','partial','limit']){
+for(const scenario of ['live','staging','manual','manual staging','stale','partial','limit']){
   test('recover pre-control aliases only from matching local media: '+scenario,async()=>{
     const scope='https://example.test/coffee-surviors/';
     const body='old map',item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
@@ -663,12 +663,12 @@ for(const scenario of ['live','staging','manual','stale','partial','limit']){
       async put(key,response){entries.set(key,response);},
       async keys(){return [...entries.keys()].map(url=>({url}));}
     };
-    if(scenario==='manual'){
+    if(scenario.startsWith('manual')){
       entries.set(scope+'__coffee_cache__/'+item.hash+'/image%2Fpng',new Response(body));
       entries.set(scope+'__coffee_cache__/different/text%2Fplain',new Response('other'));
     }
     vm.runInNewContext(source,{
-      self:{registration:{scope,active,...(scenario==='staging'?{installing:{}}:{waiting:{}})},
+      self:{registration:{scope,active,...(scenario.endsWith('staging')?{installing:{}}:{waiting:{}})},
         serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
       FILES:files,URL,Response,crypto,caches:{open:async()=>cache},
       async fetch(url,{cache,mode}){
@@ -685,7 +685,7 @@ for(const scenario of ['live','staging','manual','stale','partial','limit']){
     const read=()=>new Promise(resolve=>handlers.fetch({
       request:new Request(scope+'assets/map'),respondWith:resolve
     })).then(r=>r.text());
-    if(scenario==='manual'){
+    if(scenario.startsWith('manual')){
       await new Promise(resolve=>handlers.message({
         data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
       }));
@@ -700,7 +700,6 @@ for(const scenario of ['live','staging','manual','stale','partial','limit']){
     }
     assert.deepEqual(calls,[
       ['assets/map','only-if-cached','same-origin'],
-      ...(scenario==='manual'?[['assets/map','no-cache',undefined]]:[]),
       ['assets/first','only-if-cached','same-origin'],['splash/a%20%23%25.txt','only-if-cached','same-origin'],
       // Waiting replacement and no usable local copy: one bounded network attempt.
       ...(['stale','partial','limit'].includes(scenario)?[['assets/map','no-cache',undefined],['assets/first','no-store','same-origin']]:[])
