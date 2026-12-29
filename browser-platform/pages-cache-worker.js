@@ -10,10 +10,14 @@ async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'on
  const hash=key(FILES[path]);
  let task=pending.get(hash);
  if(!task){
-  task={live:!requireStored};
+  task={path,live:!requireStored};
   task.result=loadFile(path,probeHTTP,bulkCache,task).finally(()=>pending.delete(hash));
   pending.set(hash,task);
- }else if(!requireStored)task.live=true;
+ }else if(!requireStored){
+  task.live=true;
+  // Pending reads share a digest and MIME type, but not necessarily a URL.
+  if(path!==task.path&&lazy(path))task.preferred??=path;
+ }
  const result=await task.result;
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
@@ -57,6 +61,15 @@ function mediaAliases(path){
   if(aliases.length===2)break;
  }
  return aliases;
+}
+// Spend the existing two probes on the actual gameplay URL first. Check
+// again after the first miss in case a tab joined while it was in flight.
+function* orderedAliases(aliases,task){
+ const first=task.preferred??aliases[0];
+ if(!first)return;
+ yield first;
+ const second=task.preferred&&task.preferred!==first?task.preferred:aliases.find(alias=>alias!==first);
+ if(second)yield second;
 }
 async function localAlias(path,aliases){
  for(const alias of aliases){
@@ -110,7 +123,7 @@ async function loadFile(path,probeHTTP,bulkCache,task){
  if(!response&&probeHTTP&&active&&active===self.serviceWorker&&
     (self.registration.installing||self.registration.waiting)&&lazy(path)){
   aliases=mediaAliases(path);
-  response=await localAlias(path,aliases);
+  response=await localAlias(path,orderedAliases(aliases,task));
  }
  if(!response){
   // A replacement worker shares HTTP URLs with the active game. Keep
@@ -122,13 +135,13 @@ async function loadFile(path,probeHTTP,bulkCache,task){
    if(probeHTTP&&lazy(path)){
     if(!aliases){
      aliases=mediaAliases(path);
-     response=await localAlias(path,aliases);
+     response=await localAlias(path,orderedAliases(aliases,task));
     }
     // A live read can join a manual download even during the local probe.
     // Check demand now. Bulk-only mismatches still need a known update.
     const replaced=error.mismatch&&active&&active===self.serviceWorker&&
      (task.live||self.registration.installing||self.registration.waiting);
-    if(!response&&(error.missing||replaced))response=await networkAlias(path,aliases);
+    if(!response&&(error.missing||replaced))response=await networkAlias(path,orderedAliases(aliases,task));
    }
    if(!response)throw error;
   }

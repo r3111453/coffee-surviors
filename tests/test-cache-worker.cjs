@@ -1001,3 +1001,55 @@ for(const scenario of ['joined','stale','quota','busy']){
     assert.deepEqual(calls,expected);
   });
 }
+
+for(const scenario of ['local','network','late','stale','partial','busy']){
+  test('prioritize a joining live URL outside the first two identical media copies: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/',body='old map';
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const active={},handlers={},entries=new Map(),calls=[];
+    let release,entered;
+    const gate=new Promise(resolve=>{release=resolve;});
+    const started=new Promise(resolve=>{entered=resolve;});
+    const cache={
+      async match(key){return entries.get(key)?.clone();},
+      async put(key,response){entries.set(key,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active,waiting:{}},serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'assets/map':item,'assets/a':item,'assets/b':item,'assets/play #':item},URL,Response,crypto,
+      caches:{open:async()=>cache},
+      async fetch(url,{cache}){
+        const path=url.href.slice(scope.length);
+        calls.push([path,cache]);
+        if(cache==='only-if-cached'){
+          if(path===(scenario==='late'?'assets/a':'assets/map')){entered();await gate;}
+          if(path==='assets/play%20%23'&&['local','late'].includes(scenario))return new Response(body);
+          throw TypeError('miss');
+        }
+        if(cache==='no-cache')return new Response('new map',{status:scenario==='busy'?503:200});
+        if(path==='assets/play%20%23')return new Response(scenario==='stale'?'wrong':body,{status:scenario==='partial'?206:200});
+        return new Response('',{status:404});
+      }
+    });
+    const read=path=>new Promise(resolve=>handlers.fetch({
+      request:new Request(scope+path),respondWith:resolve
+    })).then(r=>r.text());
+    const first=read('assets/map');
+    await started;
+    const both=Promise.all([first,read('assets/play%20%23')]);
+    release();
+    if(['local','late','network'].includes(scenario)){
+      assert.deepEqual(await both,[body,body]);
+      assert.equal(await read('assets/map'),body);
+      assert.equal(entries.size,1);
+    }else{
+      await assert.rejects(both,/Download failed|Version mismatch/);
+      assert.equal(entries.size,0);
+    }
+    const local=calls.filter(([,mode])=>mode==='only-if-cached').map(([p])=>p);
+    assert.deepEqual(local,['assets/map',...(scenario==='late'?['assets/a']:[]),'assets/play%20%23',
+      ...(['local','late'].includes(scenario)?[]:['assets/a'])]);
+    assert.deepEqual(calls.filter(([,mode])=>mode!=='only-if-cached'),['local','late'].includes(scenario)?[]:
+      [['assets/map','no-cache'],...(scenario==='busy'?[]:[['assets/play%20%23','no-store']])]);
+  });
+}
