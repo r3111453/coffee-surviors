@@ -6,11 +6,11 @@ const base=new URL(self.registration.scope);
 const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
 // A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
-async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached',bulkCache}={}){
+async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached',bulkCache,manual=false}={}){
  const hash=key(FILES[path]);
  let task=pending.get(hash);
  if(!task){
-  task={path,live:!requireStored};
+  task={path,manual,live:!requireStored};
   task.result=loadFile(path,probeHTTP,bulkCache,task).finally(()=>pending.delete(hash));
   pending.set(hash,task);
  }else if(!requireStored){
@@ -22,8 +22,31 @@ async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'on
  if(requireStored&&'storageError' in result)throw result.storageError;
  return result.response;
 }
-async function verifiedResponse(url,path,options){
- const response=await fetch(url,options);
+// A retry joins the existing pass, so a server that never sends headers
+// can strand every tab even after the panel re-enables its button. Bound
+// only manual network waits, never an install, a live read or a slow body.
+async function fetchHeaders(url,path,options,task){
+ if(!task?.manual||task.live||options.cache==='only-if-cached'||typeof AbortController==='undefined'){
+  return fetch(url,options);
+ }
+ const controller=new AbortController();
+ const timer=setTimeout(()=>{
+  // A game may have joined this digest while waiting for the host.
+  if(!task.live)controller.abort();
+ },90000);
+ try{
+  return await fetch(url,{...options,signal:controller.signal});
+ }catch(error){
+  if(!controller.signal.aborted)throw error;
+  const timeout=Error('等待伺服器回應逾時：'+path);
+  timeout.timedOut=true;
+  throw timeout;
+ }finally{
+  clearTimeout(timer);
+ }
+}
+async function verifiedResponse(url,path,options,task){
+ const response=await fetchHeaders(url,path,options,task);
  if(!response.ok||response.status===206){
   const error=Error('Download failed: '+path);
   if(response.status===404||response.status===410)error.missing=true;
@@ -81,11 +104,12 @@ async function localAlias(path,aliases){
  }
 }
 // Try the second URL only on explicit removal, never on overload or invalid bytes.
-async function networkAlias(path,aliases){
+async function networkAlias(path,aliases,task){
  for(const alias of aliases){
   try{
-   return await verifiedResponse(fileURL(alias),path,{cache:'no-store',mode:'same-origin',redirect:'error'});
+   return await verifiedResponse(fileURL(alias),path,{cache:'no-store',mode:'same-origin',redirect:'error'},task);
   }catch(error){
+   if(error.timedOut)throw error;
    if(!error.missing)return;
   }
  }
@@ -109,8 +133,9 @@ async function loadFile(path,probeHTTP,bulkCache,task){
  // return below still prevents writes and certification after a read error.
  if(probeHTTP){
   try{
-   response=await verifiedResponse(url,path,{cache:probeHTTP,mode:'same-origin'});
-  }catch{
+   response=await verifiedResponse(url,path,{cache:probeHTTP,mode:'same-origin'},task);
+  }catch(error){
+   if(error.timedOut)throw error;
    // Miss, stale bytes or unsupported cache mode. Verify the host response below.
   }
  }
@@ -130,7 +155,7 @@ async function loadFile(path,probeHTTP,bulkCache,task){
   // its last HTTP copy intact even if a hash entry was evicted. Store
   // new files only under its verified content key until activation.
   const staging=bulkCache&&active&&active!==self.serviceWorker;
-  try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
+  try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'},task);}
   catch(error){
    if(probeHTTP&&lazy(path)){
     if(!aliases){
@@ -141,7 +166,7 @@ async function loadFile(path,probeHTTP,bulkCache,task){
     // Check demand now. Bulk-only mismatches still need a known update.
     const replaced=error.mismatch&&active&&active===self.serviceWorker&&
      (task.live||self.registration.installing||self.registration.waiting);
-    if(!response&&(error.missing||replaced))response=await networkAlias(path,orderedAliases(aliases,task));
+    if(!response&&(error.missing||replaced))response=await networkAlias(path,orderedAliases(aliases,task),task);
    }
    if(!response)throw error;
   }
@@ -295,7 +320,7 @@ async function fillCache(cache,known,manual){
      if(waiting===self.serviceWorker)probeHTTP='only-if-cached';
      else if(active===self.serviceWorker)probeHTTP=(waiting||installing)?'only-if-cached':'force-cache';
     }
-    await getFile(path,{probeHTTP,bulkCache:cache});
+    await getFile(path,{probeHTTP,bulkCache:cache,manual});
     changed=true;
     // Count every path for progress, but reopen no aliases after a successful write.
     known.add(url);

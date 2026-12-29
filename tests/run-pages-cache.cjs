@@ -84,13 +84,14 @@ async function main(){
     const a=stage(tmp,'A'),b=stage(tmp,'B');
     let site=a,corrupt='',bytes=0;
     const assetRequests=[];
-    let holdVersion,versionRequested;
+    let holdVersion,versionRequested,stallMap=false;
     server=http.createServer(async(req,res)=>{
       const url=new URL(req.url,'http://localhost');
       if(url.pathname==='/observer'){res.writeHead(200,{'Content-Type':'text/html'});res.end('<title>observer</title>');return;}
       const name=decodeURIComponent(url.pathname.slice(scope.length));
       if(!url.pathname.startsWith(scope)||!site.has(name)){res.writeHead(404);res.end();return;}
       if(name.startsWith('assets/'))assetRequests.push(name);
+      if(stallMap&&name==='assets/map.txt')return;
       const body=name===corrupt?Buffer.from('interrupted'):site.get(name);
       if(name==='version.txt'&&holdVersion){
         versionRequested();
@@ -744,6 +745,36 @@ async function main(){
     assert.equal(await map(probe),'map-A');
     assert.deepEqual(await profile(probe,'read'),old);
     await fresh.close();
+    // Accelerate only the worker's header timeout. Leave the panel's
+    // independent three-minute silence watchdog on real time.
+    const slowContext=await browser.newContext();
+    site=new Map(a);
+    site.set('sw.js',Buffer.concat([a.get('sw.js'),Buffer.from(`
+      const schedule=self.setTimeout.bind(self);
+      self.setTimeout=(fn,ms,...args)=>schedule(fn,ms===90000?800:ms,...args);
+    `)]));
+    const slowPage=await slowContext.newPage();
+    await slowPage.goto(url);
+    await slowPage.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.deepEqual(await profile(slowPage,'seed'),old);
+    await slowPage.evaluate(()=>{window.battleMarker=1;});
+    assetRequests.length=0;
+    stallMap=true;
+    const resumeDownload=slowPage.locator('#coffee-offline-panel button').first();
+    await resumeDownload.click();
+    await slowPage.getByText(/下載中斷.*逾時/).waitFor({timeout:7000});
+    assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt']);
+    stallMap=false;
+    await resumeDownload.click();
+    await slowPage.getByText(/完整下載完成/).waitFor();
+    assert.deepEqual(assetRequests,['assets/a #%.txt','assets/map.txt','assets/map.txt','assets/test.wav']);
+    assert.equal(await slowPage.evaluate(()=>window.battleMarker),1);
+    await slowContext.setOffline(true);
+    assert.equal(await map(slowPage),'map-A');
+    assert.deepEqual(await profile(slowPage,'read'),old);
+    await slowContext.close();
+    console.log("Passed stalled headers, incremental same-tab retry and offline save");
+
     console.log('Passed re-registration, media digest failure, incremental retry and offline save');
     console.log('Passed first-install shell loss, retry and offline entry');
     console.log('Passed active full download recovery and offline switch with pre-control map');
@@ -755,6 +786,7 @@ async function main(){
   }finally{
     await browser?.close();
     server?.close();
+    server?.closeAllConnections();
     fs.rmSync(tmp,{recursive:true,force:true});
   }
 }

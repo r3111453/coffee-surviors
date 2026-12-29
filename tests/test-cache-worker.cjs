@@ -1095,3 +1095,43 @@ test('slow verified downloads report real progress before the panel silence limi
   assert.deepEqual(messages.slice(0,-1).map(m=>m.done),[1,32,64,65]);
   assert.equal(messages.at(-1).complete,true);
 });
+
+test('manual header deadline spares a live game joining the same digest',async()=>{
+  const scope='https://example.test/coffee-surviors/',body='map A';
+  const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+  const active={},handlers={},entries=new Map(),messages=[];
+  let deadline,signal,release,started,cleared=false;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const pending=new Promise(resolve=>{started=resolve;});
+  const cache={
+    async keys(){return [...entries.keys()].map(url=>({url}));},
+    async match(key){return entries.get(key)?.clone();},
+    async put(key,response){entries.set(key,response);}
+  };
+  vm.runInNewContext(source,{
+    self:{registration:{scope,active},serviceWorker:active,addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:{'assets/map':item,'assets/twin':item},URL,Response,crypto,AbortController,caches:{open:async()=>cache},
+    setTimeout(fn,ms){assert.equal(ms,90000);deadline=fn;return 1;},
+    clearTimeout(id){assert.equal(id,1);cleared=true;},
+    async fetch(url,options){
+      signal=options.signal;
+      started();
+      await gate;
+      signal.throwIfAborted();
+      return new Response(body);
+    }
+  });
+  const bulk=new Promise(resolve=>handlers.message({
+    data:{type:'coffee-download-all'},ports:[{postMessage:m=>messages.push(m)}],waitUntil:resolve
+  }));
+  assert.equal(await Promise.race([pending.then(()=>true),bulk.then(()=>false)]),true);
+  const live=new Promise(resolve=>handlers.fetch({request:new Request(scope+'assets/twin'),respondWith:resolve}));
+  deadline();
+  assert.equal(signal.aborted,false);
+  release();
+  assert.equal(await (await live).text(),body);
+  await bulk;
+  assert.ok(cleared);
+  assert.equal(messages.at(-1).complete,true);
+  assert.equal(entries.size,2);
+});
