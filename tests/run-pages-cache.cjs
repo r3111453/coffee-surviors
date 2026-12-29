@@ -381,7 +381,11 @@ async function main(){
     assert.equal(await lossObserver.evaluate(async path=>
       (await fetch(path,{cache:'reload'})).text(),sharedURL),'shared');
     const sharedKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(a.get(shared)).digest('hex')+'/';
-    for(const key of [blocked,sharedKey])assert.equal(await running.evaluate(async part=>{
+    // A stable shell URL can also be evicted while its HTTP copy survives.
+    assert.equal(await lossObserver.evaluate(async path=>
+      (await fetch(path,{cache:'reload'})).text(),scope+'version.txt'),'A');
+    const versionKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(a.get('version.txt')).digest('hex')+'/';
+    for(const key of [blocked,sharedKey,versionKey])assert.equal(await running.evaluate(async part=>{
       const cache=await caches.open('coffee-surviors-content-v1');
       return cache.delete((await cache.keys()).find(request=>request.url.includes(part)));
     },key),true);
@@ -392,6 +396,7 @@ async function main(){
     corrupt='';
     assert.deepEqual(assetRequests,['assets/map.txt']);
     await partialLoss.setOffline(true);
+    assert.equal(await version(running),'A','keep the old shell available offline during staging');
     assert.equal(await map(running),'map-A');
     assert.deepEqual(await profile(running,'read'),old);
     await drain(running,lossObserver);

@@ -762,3 +762,42 @@ test('full-mode install repairs missing media locally and never replaces stale H
     assert.ok(entries.has(marker));
   }
 });
+
+test('shell install verifies pre-control bytes and preserves active HTTP copies on replacement',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const path='build/main.js';
+  const hash=createHash('sha256').update('current').digest('hex');
+  const target=scope+'__coffee_cache__/'+hash+'/text%2Fjavascript';
+  for(const active of [null,{}])for(const scenario of ['hit','miss','stale','partial','corrupt']){
+    const handlers={},calls=[],entries=new Map();
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){entries.set(url,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active},serviceWorker:{},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{[path]:{hash,type:'text/javascript'}},URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache,mode}){
+        calls.push([url.href,cache,mode]);
+        if(cache==='force-cache'||cache==='only-if-cached'){
+          if(scenario==='miss'&&active)throw TypeError('local miss');
+          if(scenario==='partial')return new Response('current',{status:206});
+          return new Response(['hit','miss'].includes(scenario)?'current':'previous');
+        }
+        return new Response(scenario==='corrupt'?'broken':'current');
+      }
+    });
+    const install=new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    if(scenario==='corrupt'){
+      await assert.rejects(install,/Version mismatch/);
+      assert.equal(entries.size,0);
+    }else{
+      await install;
+      assert.equal(await entries.get(target).text(),'current');
+    }
+    const expected=[[scope+path,active?'only-if-cached':'force-cache','same-origin']];
+    if(scenario!=='hit'&&(scenario!=='miss'||active))expected.push([scope+path,active?'no-store':'no-cache',undefined]);
+    assert.deepEqual(calls,expected);
+  }
+});

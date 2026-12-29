@@ -51,11 +51,11 @@ async function loadFile(path,probeHTTP,bulkCache){
  }
  const url=fileURL(path);
  let response;
- // Media loaded before first control may survive only in the HTTP cache.
+ // A shell or media file may survive eviction only in the HTTP cache.
  // Probe locally before revalidation can replace an old tab's matching bytes.
  // Cache Storage and the HTTP cache can fail independently. The early
  // return below still prevents writes and certification after a read error.
- if(probeHTTP&&lazy(path)){
+ if(probeHTTP){
   try{
    response=await verifiedResponse(url,path,{cache:probeHTTP,mode:'same-origin'});
   }catch{
@@ -65,9 +65,9 @@ async function loadFile(path,probeHTTP,bulkCache){
  if(!response){
   // A replacement worker shares HTTP URLs with the active game. Keep
   // its last HTTP copy intact even if a hash entry was evicted. Store
-  // new media only under its verified content key until activation.
+  // new files only under its verified content key until activation.
   const active=self.registration.active;
-  const staging=bulkCache&&lazy(path)&&active&&active!==self.serviceWorker;
+  const staging=bulkCache&&active&&active!==self.serviceWorker;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'});}
   catch(error){
    if(probeHTTP&&lazy(path))response=await cachedAlias(path);
@@ -118,7 +118,11 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  const full=bulkCache&&self.registration.active&&await bulkCache.match(fullMode);
  let cache;
  try{
-  for(const path of shell)await getFile(path,{bulkCache});
+  // Reuse verified pre-control downloads and repair unchanged shell files.
+  // First install has no old worker to protect. Avoid a separate local
+  // miss for every cold file, then revalidate only on failed verification.
+  const probeHTTP=self.registration.active?'only-if-cached':'force-cache';
+  for(const path of shell)await getFile(path,{bulkCache,probeHTTP});
  }finally{
   cache=full?await restorePreference():await caches.open(CACHE);
  }
