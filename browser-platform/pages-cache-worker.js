@@ -272,7 +272,7 @@ async function downloadAll(){
  try{
   const cache=await caches.open(CACHE);
   await fillCache(cache,await inventory(cache),true);
-  notify({complete:true});
+  notify({complete:true,canAudit:true});
  }catch(e){
   notify({error:String(e.message)});
  }finally{
@@ -280,7 +280,23 @@ async function downloadAll(){
   downloading=undefined;
  }
 }
+// Separate from download listeners: a repair here could evict the waiting
+// release again. Check the current manifest without fetching or writing.
+async function auditDownload(port){
+ try{
+  const known=new Set();
+  await checkComplete(known,await caches.open(CACHE));
+  if(!known.has(fullMode))throw Error('Incomplete cache: full-download-v1');
+  port.postMessage({complete:true});
+ }catch(error){
+  port.postMessage({error:String(error.message)});
+ }
+}
 self.addEventListener('message',event=>{
+ if(event.data?.type==='coffee-audit-download'&&event.ports[0]){
+  event.waitUntil(auditDownload(event.ports[0]));
+  return;
+ }
  if(event.data?.type!=='coffee-download-all')return;
  if(event.ports[0])listeners.add(event.ports[0]);
  if(!downloading)downloading=downloadAll();

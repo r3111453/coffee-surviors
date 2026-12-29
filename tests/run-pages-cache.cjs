@@ -242,6 +242,52 @@ async function main(){
     assert.deepEqual(await profile(resumed,'read'),old);
     await late.close();
 
+    // A first full download can span two manifests. A successful B write
+    // must not hide the loss of an A-only map still needed by this tab.
+    const overlap=await browser.newContext();
+    site=a;
+    const runningA=await overlap.newPage();
+    await runningA.goto(url);
+    await runningA.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    assert.equal(await map(runningA),'map-A');
+    assert.deepEqual(await profile(runningA,'seed'),old);
+    const oldMapKey='/__coffee_cache__/'+require('node:crypto').createHash('sha256').update(a.get('assets/map.txt')).digest('hex')+'/';
+    site=new Map(b);
+    site.set('sw.js',Buffer.concat([b.get('sw.js'),Buffer.from(`
+      const originalPut=Cache.prototype.put;
+      Cache.prototype.put=async function(key,response){
+        await originalPut.call(this,key,response);
+        if(String(key).includes('${mapKey}')){
+          const prior=(await this.keys()).find(req=>req.url.includes('${oldMapKey}'));
+          if(!prior||!await this.delete(prior))throw Error('fixture did not evict A');
+        }
+      };`)]));
+    assert.equal(await update(runningA),'installed');
+    assetRequests.length=0;
+    const downloadA=runningA.locator('#coffee-offline-panel button').first();
+    await downloadA.click();
+    const verdict=runningA.locator('#coffee-offline-panel [role=status]').filter({hasText:/下載中斷|完整下載完成/});
+    await verdict.waitFor();
+    assert.match(await verdict.textContent(),/下載中斷.*Incomplete cache: assets\/map.txt/);
+    assert.equal(assetRequests.filter(name=>name==='assets/map.txt').length,1,'audit must not refetch A');
+    assert.deepEqual(await profile(runningA,'read'),old);
+    assert.equal(await version(runningA),'A');
+    await overlap.setOffline(true);
+    await downloadA.click();
+    await runningA.getByText(/完整下載完成/).waitFor();
+    assert.equal(await map(runningA),'map-A');
+    const overlapObserver=await overlap.newPage();
+    await overlap.setOffline(false);
+    await overlapObserver.goto(new URL('/observer',url).href);
+    await drain(runningA,overlapObserver);
+    await overlap.setOffline(true);
+    const offlineB=await overlap.newPage();
+    await offlineB.goto(url);
+    assert.equal(await map(offlineB),'map-B');
+    assert.deepEqual(await profile(offlineB,'read'),old);
+    await overlap.close();
+    console.log('Passed active map eviction during waiting download, offline repair and switch');
+
     // B's map was fetched outside the controlled page. The host goes away
     // before the first full download, with A still serving a running game.
     const staged=await browser.newContext();

@@ -15,14 +15,14 @@ window.addEventListener('DOMContentLoaded',()=>{
  close.onclick=()=>panel.remove();
  // A waiting release may have installed before the first full download.
  // Ask each worker for its own manifest without activating it or reloading.
- function fill(worker,label){
+ function fill(worker,label,type='coffee-download-all'){
   return new Promise((resolve,reject)=>{
    const channel=new MessageChannel();
-   function finish(error){
+   function finish(error,data){
     worker.removeEventListener('statechange',changed);
     channel.port1.close();
     if(error)reject(error);
-    else resolve();
+    else resolve(data);
    }
    function changed(){
     if(worker.state==='redundant')finish(Error('版本已變更'));
@@ -30,10 +30,10 @@ window.addEventListener('DOMContentLoaded',()=>{
    worker.addEventListener('statechange',changed);
    channel.port1.onmessage=({data})=>{
     if(data.error)finish(Error(data.error));
-    else if(data.complete)finish();
+    else if(data.complete)finish(null,data);
     else status.textContent=label+data.done+' / '+data.total;
    };
-   try{worker.postMessage({type:'coffee-download-all'},[channel.port2]);}
+   try{worker.postMessage({type},[channel.port2]);}
    catch(e){finish(e);}
   });
  }
@@ -43,11 +43,18 @@ window.addEventListener('DOMContentLoaded',()=>{
    const current=navigator.serviceWorker.controller;
    if(!current)throw Error('離線功能尚未就緒，請稍後再試。');
    const persistent=await navigator.storage?.persist?.().catch(()=>false);
-   await fill(current,'下載及驗證 ');
+   const result=await fill(current,'下載及驗證 ');
    const registration=await navigator.serviceWorker.getRegistration();
    if(!registration||registration.active!==current)throw Error('版本已變更');
    const next=registration.waiting;
-   if(next)await fill(next,'準備下次啟動的版本 ');
+   if(next){
+    await fill(next,'準備下次啟動的版本 ');
+    // A waiting release can evict files needed by this running version.
+    // Older controllers do not understand the read-only audit message.
+    if(!result.canAudit)throw Error('目前版本無法確認雙版本快取，請在下次啟動時重試');
+    status.textContent='確認目前版本的離線檔案…';
+    await fill(current,'','coffee-audit-download');
+   }
    if(registration.installing||registration.waiting!==next)throw Error('版本更新中，請稍後重試');
    status.textContent='完整下載完成。'+(persistent?'已取得持久化儲存。':'瀏覽器仍可能清除快取。');
   }catch(e){status.textContent='下載中斷，可重試：'+e.message;}

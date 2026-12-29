@@ -253,6 +253,12 @@ async function main(){
      const challenge=page.locator('#npc-dialog:visible').filter({
        has:page.locator('#npc-name').filter({hasText:/^Ms008\s*的挑戰$/})
      });
+     const closeChallenge=async()=>{
+       // Only close this known optional encounter. Never accept an unrelated prompt.
+       await challenge.locator('#npc-options button:not(.primary)').filter({hasText:/^關閉$/}).click({timeout:5000});
+       await challenge.waitFor({state:'hidden',timeout:5000});
+       mark('closed adjacent Ms008 encounter through normal control');
+     };
      const stableMarker=async()=>{
        let last,stable=0;
        const until=Date.now()+8000;
@@ -280,17 +286,18 @@ async function main(){
        }
        await firstStage.or(challenge).first().waitFor({state:'visible',timeout:10000});
        if(await challenge.isVisible()){
-         // Only close this known optional encounter. Never accept an unrelated prompt.
-         await challenge.locator('#npc-options button:not(.primary)').filter({hasText:/^關閉$/}).click({timeout:5000});
-         await challenge.waitFor({state:'hidden',timeout:5000});
-         mark('closed adjacent Ms008 encounter through normal control');
+         await closeChallenge();
        }
      }
      await firstStage.waitFor({state:'visible',timeout:10000});
+     // The adjacent encounter can appear after the card is visible but
+     // before a normal click reaches it. Handle that exact overlay once.
+     await page.addLocatorHandler(challenge,closeChallenge,{times:1});
      await firstStage.click({timeout:15000});
      mark('original first stage selected');
      await clickControl('#stg-go');
      await page.getByRole('button',{name:'前往野外',exact:true}).click({timeout:15000});
+     await page.removeLocatorHandler(challenge);
      mark('original solo difficulty confirmed');
      await page.locator('#hud').waitFor({state:'visible',timeout:25000});
      await page.waitForFunction(async()=>{
