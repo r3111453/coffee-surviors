@@ -1053,3 +1053,45 @@ for(const scenario of ['local','network','late','stale','partial','busy']){
       [['assets/map','no-cache'],...(scenario==='busy'?[]:[['assets/play%20%23','no-store']])]);
   });
 }
+
+test('slow verified downloads report real progress before the panel silence limit',async()=>{
+  const scope='https://example.test/coffee-surviors/';
+  const handlers={},entries=new Map(),files={},messages=[];
+  let now=0,requests=0;
+  for(let i=0;i<65;i++){
+    const name='assets/'+i;
+    files[name]={hash:createHash('sha256').update(name).digest('hex'),type:'text/plain'};
+  }
+  const cache={
+    async keys(){return Array.from(entries.keys(),url=>({url}));},
+    async match(key){return entries.get(key)?.clone();},
+    async put(key,response){entries.set(key,response);}
+  };
+  vm.runInNewContext(source,{
+    self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:files,URL,Response,crypto,caches:{open:async()=>cache},Date:{now:()=>now},
+    async fetch(url){
+      requests++;
+      now+=7000;
+      return new Response(url.href.slice(scope.length));
+    }
+  });
+  const run=()=>new Promise(resolve=>handlers.message({
+    data:{type:'coffee-download-all'},
+    ports:[{postMessage:m=>messages.push({...m,now,writes:entries.size})}],waitUntil:resolve
+  }));
+  await run();
+  assert.equal(messages.at(-1).complete,true);
+  let last=0;
+  for(const tick of messages.slice(0,-1)){
+    assert.equal(tick.done,tick.writes,'only report completed writes');
+    assert.ok(tick.now-last<180000,'active transfer should not time out');
+    last=tick.now;
+  }
+  assert.ok(messages.length<25,'avoid sending a message per file');
+  messages.length=0;
+  await run();
+  assert.equal(requests,65);
+  assert.deepEqual(messages.slice(0,-1).map(m=>m.done),[1,32,64,65]);
+  assert.equal(messages.at(-1).complete,true);
+});

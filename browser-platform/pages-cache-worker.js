@@ -276,7 +276,7 @@ function notify(message){
 // media write. Remember it before the final inventory clears the working set.
 async function fillCache(cache,known,manual){
  const total=paths.length,wasFull=known.has(fullMode);
- let done=0,changed=false,refreshed;
+ let done=0,changed=false,refreshed,lastReport=0;
  try{
   for(const path of paths){
    if(!manual&&!lazy(path))continue;
@@ -302,7 +302,13 @@ async function fillCache(cache,known,manual){
    }
    if(!manual)continue;
    ++done;
-   if(done===1||done%32===0||done===total)notify({done,total});
+   // On slow links a batch of 32 can exceed the panel's silence limit.
+   // Report only after actual progress so a stalled fetch still times out.
+   const now=Date.now();
+   if(done===1||done%32===0||done===total||now-lastReport>=30000){
+    notify({done,total});
+    lastReport=now;
+   }
   }
   if(changed){
    refreshed=await caches.open(CACHE);

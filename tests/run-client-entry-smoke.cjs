@@ -98,7 +98,7 @@ async function main(){
    async function clickControl(selector){
      const locator=page.locator(selector);
      try{await locator.waitFor({state:'visible',timeout:12000});}catch(error){throw Error('Control not visible: '+selector,{cause:error});}
-     try{await locator.click({timeout:5000});return;}
+     try{await locator.click({timeout:full?15000:5000});return;}
      catch(error){
        const info=await locator.evaluate(el=>{
          const rect=el.getBoundingClientRect();
@@ -261,7 +261,9 @@ async function main(){
      };
      const stableMarker=async()=>{
        let last,stable=0;
-       const until=Date.now()+8000;
+       // On software rendering the avatar can still be walking after 8 s.
+       // Use the town navigation budget and require the same three stable samples.
+       const until=Date.now()+25000;
        while(Date.now()<until){
          const box=await captain.boundingBox();
          if(box&&last&&Math.hypot(box.x-last.x,box.y-last.y)<1){
