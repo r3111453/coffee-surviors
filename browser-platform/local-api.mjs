@@ -47,7 +47,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     environmentSnapshot=structuredClone(environmentSnapshot);
   }
   store ??= await openLocalStore({name});
-  async function change(fn,{retry=true}={}) {
+  async function change(fn,{retry=true,mergeReservation=false}={}) {
     for (let i=0;i<(retry?8:1);i++) {
       const record = await store.read(PROFILE);
       const outcome = await fn(record?.value);
@@ -56,6 +56,22 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         await store.write(PROFILE,record?.revision??0,outcome.next);
         return outcome.reply;
       } catch(e) { if (!(e instanceof RevisionConflict)) throw e; }
+      // A character name can commit while native save validation is running.
+      // Reuse that validation only for one intervening names-only write.
+      // A second race or any other profile change must still fail closed.
+      if(mergeReservation){
+        const latest=await store.read(PROFILE);
+        if(!record || latest?.revision!==record.revision+1)break;
+        const {names:before,...original}=record.value;
+        const {names,...current}=latest.value;
+        if(!Array.isArray(names)||JSON.stringify(before)===JSON.stringify(names)||
+           JSON.stringify(original)!==JSON.stringify(current))break;
+        try{
+          await store.write(PROFILE,latest.revision,{...outcome.next,names});
+          return outcome.reply;
+        }catch(e){if(!(e instanceof RevisionConflict))throw e;}
+        break;
+      }
     }
     fail(409,'busy');
   }
@@ -187,7 +203,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const rev=old.rev+1, reply={rev,...trade()};
         // Empty/offline document API is intentionally not a game-state authority.
         return {next:{...old,doc,rev,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
-      },{retry:!validateDocument});
+      },{retry:!validateDocument,mergeReservation:!!validateDocument});
     }
     // Portable document backups do not contain profile credentials, session or receipts.
     if((action==='local-backup'||action==='local-backup-previous')&&method==='GET'){

@@ -246,8 +246,45 @@ try{
  check('validated ordinary save succeeds',(await send('save','PUT',validWrite,validatedToken)).body.rev===1);
  const beforeReplay=validatedCalls;
  check('write receipt replays without calling validator again',(await send('save','PUT',validWrite,validatedToken)).body.rev===1&&validatedCalls===beforeReplay);
-
-
+ // Commit through another connection between validation and the save CAS.
+ let duringValidation;
+ restore();api.close();
+ api=await createLocalApi({name:validatedName,validateDocument:async()=>{
+   validatedCalls++;
+   const pending=duringValidation;
+   duringValidation=undefined;
+   if(pending)await pending();
+   return {starterGrantsVersion:1};
+ }});
+ restore=installLocalFetch(api);
+ const peer=await createLocalApi({name:validatedName});
+ const peerWrite=async(action,body)=>{
+   const response=await peer.handle(new Request(location.href,{
+     method:action==='save'?'PUT':'POST',headers:{'x-session':validatedToken},body:JSON.stringify(body)
+   }),action);
+   if(!response.ok)throw Error('peer failed: '+action);
+   return response.json();
+ };
+ try{
+   const creation={rev:1,wid:'create-hero-01',patch:{hero:'{"level":1,"future":42}'}};
+   duringValidation=()=>peerWrite('name',{char:'hero',name:'Fixture'});
+   const created=await send('save','PUT',creation,validatedToken);
+   check('name reservation during validation preserves first save without revalidation',
+     created.status===200&&created.body.rev===2&&validatedCalls===beforeReplay+1);
+   check('concurrent reservation remains enforced',(await send('name','POST',{char:'other',name:'fixture'},validatedToken)).body.error==='nameTaken');
+   check('rebased save receipt replays exactly once',(await send('save','PUT',creation,validatedToken)).body.rev===2&&validatedCalls===beforeReplay+1);
+   const losing={rev:2,wid:'late-save-01',patch:{hero:'null'}};
+   duringValidation=()=>peerWrite('save',{rev:2,wid:'peer-save-01',patch:{gold:'361'}});
+   const late=await send('save','PUT',losing,validatedToken);
+   const winner=(await send('save','GET',undefined,validatedToken)).body;
+   check('competing progress never rebases',late.status===409&&winner.rev===3&&winner.doc.gold==='361'&&winner.doc.hero===creation.patch.hero);
+   let rotated;
+   duringValidation=async()=>{rotated=await peerWrite('login',credentials);};
+   const stale=await send('save','PUT',{...losing,rev:3},validatedToken);
+   const current=(await send('save','GET',undefined,rotated.token)).body;
+   check('session rotation blocks validated save even at unchanged game revision',
+     stale.status===409&&current.rev===3&&current.doc.hero===creation.patch.hero);
+ }finally{peer.close();}
 
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
 }catch(e){result.textContent=String(e.stack??e);result.dataset.status='failed';}
