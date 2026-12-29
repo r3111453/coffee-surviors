@@ -56,8 +56,8 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         await store.write(PROFILE,record?.revision??0,outcome.next);
         return outcome.reply;
       } catch(e) { if (!(e instanceof RevisionConflict)) throw e; }
-      // A character name can commit while native save validation is running.
-      // Reuse that validation only for one intervening names-only write.
+      // A name reservation can commit during validation or a run operation.
+      // Reuse the computed result only for one intervening names-only write.
       // A second race or any other profile change must still fail closed.
       if(mergeReservation){
         const latest=await store.read(PROFILE);
@@ -285,7 +285,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const reply={...opened.reply,...(changed?profileReply(next):{}),run:id};
         const entry={id,key:b.key,state:'open',context:opened.context,openSignature:signature,openReply:reply};
         return {next:{...next,runs:[...records,entry]},reply};
-      },{retry:false});
+      },{retry:false,mergeReservation:true});
     }
     if(runLifecycle&&action==='op'&&method==='POST'&&['runstate','loot'].includes(b.op)){
       if(typeof b.key!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.key))fail(400,'bad',{field:'run.key'});
@@ -314,7 +314,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const finished={...entry,state:'done',settleSignature:signature,settleReply:outcome.reply};
         const reply={...outcome.reply,...profileReply(next)};
         return {next:{...next,runs:records.map(r=>r.key===entry.key?finished:r)},reply};
-      },{retry:false});
+      },{retry:false,mergeReservation:true});
     }
     // Opt-in adapter for a limited set of existing native operations.
     if(action==='op'&&method==='POST'&&nativeOperation){

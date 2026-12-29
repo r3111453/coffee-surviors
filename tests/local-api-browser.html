@@ -223,6 +223,53 @@ try{
  check('environment exposes only the supplied build snapshot',env.status===200&&env.body.revision===2&&env.body.settings.synthetic.flag===true);
  check('environment mutation remains unsupported',(await send('environment','POST',{settings:{synthetic:{flag:false}}},localToken)).status===501);
  check('environment read never changes account document',(await send('save','GET',undefined,localToken)).body.rev===10);
+ // A second connection reserves names while the run adapter is computing.
+ // Neither starting costs nor rewards may be evaluated twice.
+ restore();api.close();
+ const namesPeer=await createLocalApi({name});
+ let starts=0,awards=0;
+ const reserve=async char=>{
+   const response=await namesPeer.handle(new Request(location.href,{
+     method:'POST',headers:{'x-session':localToken},body:JSON.stringify({char,name:char})
+   }),'name');
+   if(!response.ok)throw Error('reservation failed');
+ };
+ const lifecycle={
+   open:async({doc,id})=>{
+     starts++;
+     await reserve('Scout');
+     return {doc:{...doc,ticket:'0'},context:{id},reply:{ok:true}};
+   },
+   settle:async({doc,context})=>{
+     awards++;
+     await reserve('Healer');
+     return {doc:{...doc,prize:'1'},reply:{source:context.id}};
+   }
+ };
+ const journey={key:'name-race-01'},loot={...journey,op:'loot'};
+ try{
+   api=await createLocalApi({name,runLifecycle:lifecycle});restore=installLocalFetch(api);
+   const opened=await send('run','POST',journey,localToken);
+   check('name reservation during run opening preserves cost and journal',
+     opened.status===200&&opened.body.rev===11&&opened.body.doc.ticket==='0'&&!!opened.body.run);
+   check('opening replay keeps same run and charges once',
+     (await send('run','POST',journey,localToken)).body.run===opened.body.run&&starts===1);
+   const reward=await send('op','POST',loot,localToken);
+   check('name reservation during settlement preserves result and run context',
+     reward.status===200&&reward.body.rev===12&&reward.body.source===opened.body.run&&
+     reward.body.doc.ticket==='0'&&reward.body.doc.prize==='1');
+   restore();api.close();
+   api=await createLocalApi({name,runLifecycle:lifecycle});restore=installLocalFetch(api);
+   for(const reserved of ['Scout','Healer']){
+     check('run leaves reservation intact: '+reserved,
+       (await send('name','POST',{char:'another',name:reserved},localToken)).body.error==='nameTaken');
+   }
+   const replay=await send('op','POST',loot,localToken);
+   check('reopened journal replays reward once without another settlement',
+     replay.body.again===true&&replay.body.rev===12&&replay.body.source===opened.body.run&&awards===1);
+   check('altered reward request still rejected after reservation',
+     (await send('op','POST',{...loot,other:true},localToken)).status===409&&awards===1);
+ }finally{namesPeer.close();}
  // A fresh synthetic profile exercises the opt-in document validation boundary.
  restore();api.close();
  let validatedCalls=0;
