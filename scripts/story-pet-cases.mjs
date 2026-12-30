@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {createStoryJournal} from '../browser-platform/story-run.mjs';
 
-export function checkStoryPets({fixtures,nativeTransaction,finish,jobs}){
-  const journal=createStoryJournal({nativeTransaction,jobs,jobRules:{}});
+export function checkStoryPets({fixtures,nativeTransaction,finish,rules,jobs}){
+  const journal=createStoryJournal({nativeTransaction,rules,jobs,jobRules:{}});
   let passed=0;
   for(const fixture of fixtures){
     const {stage,char,promotion}=fixture;

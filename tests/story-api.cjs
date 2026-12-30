@@ -8,6 +8,8 @@ module.exports=async function storyApi({page,run,cases,project}){
     if(mode==='castle'){
       const [c]=JSON.parse(before['characters.v1']);
       c.pet='poring';
+      c.exp=17;
+      c.talents={'swordsman.0.tempered':1};
       before['characters.v1']=JSON.stringify([c]);
       before['pets.v1']=JSON.stringify({pets:{poring:{intimacy:749,at:101},lunatic:{intimacy:333,at:102}}});
     }
@@ -76,7 +78,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       return reply.storyOffers;
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true,
-      time:mode==='castle'?10:1}]);
+      time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
     await page.evaluate(async({doc,job,mode,stage,before,promotion})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
@@ -92,6 +94,11 @@ module.exports=async function storyApi({page,run,cases,project}){
           const snapshot=await read();
           await send('save',{...body,doc:{...doc,'pets.v1':JSON.stringify(pets)}},400);
           check((await read()).revision===snapshot.revision,'inactive pet edit committed');
+          const [broken]=JSON.parse(doc['characters.v1']);
+          broken.level++;
+          broken.exp=-1;
+          await send('save',{...body,doc:{...doc,'characters.v1':JSON.stringify([broken])}},400);
+          check((await read()).revision===snapshot.revision,'invalid XP committed');
         }
         await send('save',{...body,rk:{key:'regular-run'}},403);
         if(mode==='login'){
@@ -176,6 +183,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         }
         const restored=await send(action,undo);
         checkPets(after,751);
+        check(c.exp===42&&c.talents['swordsman.0.tempered']===1,'promotion growth');
         await t.restart();
         check(restored.rev===2&&(await send(action,undo)).rev===2,'undo replay');
         await send('save',body,409);
@@ -189,7 +197,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         check(retry.run!==id&&retry.storyOffers.length>0,'castle locked after restore');
         // Reproject using the new offer, never the cancelled run's item IDs.
         const retryDoc=await window.projectCastleRetry({char:open.char,stage,promotion,
-          doc:recovered.doc,offers:retry.storyOffers,win:true,bossDefeated:true,time:5});
+          doc:recovered.doc,offers:retry.storyOffers,win:true,bossDefeated:true,time:5,baseExp:8});
         t.advance();
         const second={run:retry.run,wid:'settle-retry',rev:2,doc:retryDoc};
         const paid=await send('save',second);
@@ -210,6 +218,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         const bag=JSON.parse(savedAgain['account.v1']).inventory;
         const grants=persisted.value.runs.filter(r=>r.state==='done'&&r.context.stage===stage);
         check(promoted.job===job&&promoted.level===70&&promoted.jobLevel===1&&
+          promoted.exp===25&&promoted.talents['swordsman.0.tempered']===1&&
           totals.runs===1&&totals.wins===1&&totals.totalKills===1&&totals.kills.high_orc===1,
           'incorrect promotion or double counters after retry');
         check(grants.length===1&&grants[0].id===retry.run&&grants[0].settleReply.storyItems.length===1&&

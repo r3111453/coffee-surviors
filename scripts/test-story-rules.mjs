@@ -1,3 +1,4 @@
+import {checkStoryGrowth} from './story-growth-cases.mjs';
 import './native-host.mjs';
 import {checkStoryPets} from './story-pet-cases.mjs';
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ function finish(input){
   const loot=input.win===false?[]:structuredClone(input.offers??p.q3(c,stage)).slice(0,1);
   if(input.promotion&&input.win!==false)assert.equal(p.Ew(c,input.promotion),true,'Original promotion must accept the requested job');
   for(const item of loot)p.$w(c,item.id);
-  p.qw(c,{stage,win:input.win!==false,time:input.skip?0:(input.time??1),level:1,kills:input.skip?0:1,mvps:input.win===false&&!input.bossDefeated?[]:[stage==='prt_castle'?'high_orc':'drake'],loot,cards:[],eggs:[],baseExp:0,jobExp:0,killsBy:input.skip?{}:{[stage==='prt_castle'?'high_orc':'drake']:1},...input.skip?{skipped:true}:{}});
+  p.qw(c,{stage,win:input.win!==false,time:input.skip?0:(input.time??1),level:1,kills:input.skip?0:1,mvps:input.win===false&&!input.bossDefeated?[]:[stage==='prt_castle'?'high_orc':'drake'],loot,cards:[],eggs:[],baseExp:input.baseExp??0,jobExp:input.jobExp??0,killsBy:input.skip?{}:{[stage==='prt_castle'?'high_orc':'drake']:1},...input.skip?{skipped:true}:{}});
   return p.Wc();
 }
 if(project){
@@ -43,7 +44,8 @@ for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_c
   fixtures.push({stage,job:job.id,gender,promotion,char:c.id,before});
 }
 assert.equal(fixtures.length,46);
-checkStoryPets({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c]});
+checkStoryGrowth({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
+checkStoryPets({fixtures,nativeTransaction,finish,rules,jobs:[...rules.J,...rules.c]});
 for(const stage of ['sunken_story','prt_castle']){
   const {char,before}=fixtures.find(f=>f.stage===stage);
   const offer=nativeTransaction(before,{op:'storyOffers',char,stage});

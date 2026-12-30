@@ -33,10 +33,11 @@ async function main(){
        import {nativeTransaction,configureTalents} from '/client/offline-api/native-engine.mjs';
        import talents from '/client/offline-api/local-talents.mjs';
        configureTalents(talents);
+       import * as rules from '/client/build/soul_linker-JI7_ZzFw.js';
        import {createStoryJournal} from '/browser-platform/story-run.mjs';
        import environment from '/client/offline-api/local-environment.mjs';
        self.onmessage=({data})=>{
-         const journal=createStoryJournal({nativeTransaction,jobs:data.jobs,jobRules:environment.settings.jobs});
+         const journal=createStoryJournal({nativeTransaction,rules,jobs:data.jobs,jobRules:environment.settings.jobs});
          try{self.postMessage({ok:true,result:journal[data.action](data.args)})}
          catch(error){self.postMessage({ok:false,error:error.field??error.message})}
        };

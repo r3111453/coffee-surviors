@@ -102,9 +102,22 @@ function protectPets(doc,next,old,updated){
   check(same(expected,JSON.parse(next[key])));
 }
 
+// Native Qu consumes all completed levels and discards XP at the cap.
+// Validate the result even on a level change, when the remainder can fall.
+// This bounds stored values, not how much XP the fight actually earned.
+function checkGrowth(level,xp,cap,required){
+  check(Number.isSafeInteger(cap)&&Number.isSafeInteger(level)&&level>=1&&level<=cap);
+  check(Number.isSafeInteger(xp)&&xp>=0);
+  if(level===cap)check(xp===0);
+  else{
+    const threshold=required(level);
+    check(Number.isSafeInteger(threshold)&&threshold>0&&xp<threshold);
+  }
+}
+
 // Story runs cannot sell, consume, refine, or reassign existing gear. Only
 // accept the native validator's new items. Keep unrelated save entries intact.
-function protect(doc,next,char,stage,items){
+function protect(doc,next,char,stage,items,jobs,rules){
   const before=roster(doc),after=roster(next);
   check(before.size===after.size&&before.has(char)&&after.has(char));
   for(const [id,c] of before)if(id!==char)check(same(c,after.get(id)));
@@ -119,8 +132,13 @@ function protect(doc,next,char,stage,items){
   }
   for(const key of new Set([...Object.keys(old),...Object.keys(updated)]))
     if(!changes.has(key))check(same(old[key],updated[key]));
-  check(Number.isSafeInteger(updated.level)&&updated.level>=old.level);
-  if(updated.job===old.job)check(Number.isSafeInteger(updated.jobLevel)&&updated.jobLevel>=old.jobLevel);
+  const job=jobs.find(j=>j.id===updated.job);
+  check(job);
+  // Host supplies the original build module already loaded by the engine.
+  checkGrowth(updated.level,updated.exp,rules.ci,rules.ck);
+  checkGrowth(updated.jobLevel,updated.jobExp,rules.cy[job.rank??1],rules.cn);
+  check(updated.level>=old.level);
+  if(updated.job===old.job)check(updated.jobLevel>=old.jobLevel);
   for(const key of ['stagesCleared','mvpsDefeated'])
     check((old[key]??[]).every(id=>updated[key]?.includes(id)));
   for(const id of updated.mvpsDefeated??[])
@@ -149,7 +167,7 @@ function protect(doc,next,char,stage,items){
   }
 }
 
-export function createStoryJournal({nativeTransaction,jobRules,jobs}){
+export function createStoryJournal({nativeTransaction,jobRules,jobs,rules}){
   function open({profile,id,request,now}){
     const {char,stage}=request;
     const runs=profile.runs??[];
@@ -183,7 +201,7 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs}){
     const result=nativeTransaction(profile.doc,{op:'storyValidate',char,stage,offer,next,
       elapsed:(now-ctx.started)/1000,skip:false,consumed:claimed(profile.runs,char,stage)});
     check(result.storyGrantsVersion===1&&Array.isArray(result.items));
-    protect(profile.doc,result.doc,char,stage,result.items);
+    protect(profile.doc,result.doc,char,stage,result.items,jobs,rules);
     check(nativeTransaction(profile.doc,{op:'secondJobsValidate',next:result.doc,jobRules,
       castle:stage==='prt_castle',growth:true,storyItems:result.items}).ok===true);
     const reply={storyItems:result.items};
