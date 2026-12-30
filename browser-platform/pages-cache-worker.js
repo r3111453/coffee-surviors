@@ -3,7 +3,10 @@ const CACHE='coffee-surviors-content-v1';
 const paths=Object.keys(FILES);
 const pending=new Map();
 const base=new URL(self.registration.scope);
-const key=item=>new URL('__coffee_cache__/'+item.hash+'/'+encodeURIComponent(item.type),base).href;
+// Resolve the scoped directory once per worker, not once per manifest entry.
+// Generated SHA-256 hex and encoded MIME are already URL-safe path segments.
+const cacheRoot=new URL('__coffee_cache__/',base).href;
+const key=item=>cacheRoot+item.hash+'/'+encodeURIComponent(item.type);
 // A live request may use verified bytes even when Cache Storage is unavailable.
 // Install and full download must still fail, including when sharing that request.
 async function getFile(path,{requireStored=true,probeHTTP=requireStored?null:'only-if-cached',bulkCache,manual=false}={}){

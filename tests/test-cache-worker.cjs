@@ -1190,3 +1190,32 @@ test('live read joining after a partial body keeps the manual stream alive',asyn
   assert.equal(requests,1);
   assert.equal(deadline,null);
 });
+
+test('bulk audit reuses the scoped prefix and accepts existing v1 content keys',async()=>{
+  const scope='https://example.test/games/a%20b/coffee-surviors/';
+  let resolutions=0;
+  class CountingURL extends URL{
+    constructor(...args){super(...args);resolutions++;}
+  }
+  const files={},entries=[],handlers={};
+  const types=['image/svg+xml','audio/mpeg','text/javascript','text/plain; charset=utf-8'];
+  for(let i=0;i<128;i++){
+    const hash=createHash('sha256').update(String(i>>1)).digest('hex');
+    const type=types[i%types.length];
+    files['assets/'+i]={hash,type};
+    entries.push(new URL('__coffee_cache__/'+hash+'/'+encodeURIComponent(type),scope));
+  }
+  entries.push(new URL('__coffee_cache__/full-download-v1',scope));
+  vm.runInNewContext(source,{
+    self:{registration:{scope},addEventListener(type,fn){handlers[type]=fn;}},
+    FILES:files,URL:CountingURL,caches:{open:async()=>({keys:async()=>entries.map(entry=>({url:entry.href}))})}
+  });
+  const before=resolutions;
+  const audit=()=>new Promise(resolve=>handlers.message({
+    data:{type:'coffee-audit-download'},ports:[{postMessage:resolve}],waitUntil(){}
+  }));
+  assert.equal((await audit()).complete,true);
+  assert.equal(resolutions,before,'audit should not parse a URL for every key');
+  entries.shift();
+  assert.match((await audit()).error,/Incomplete cache: assets\/0$/);
+});
