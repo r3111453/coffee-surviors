@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import runpy
 from pathlib import Path
 import tempfile
 import unittest
@@ -35,9 +37,20 @@ class StageTest(unittest.TestCase):
         self.run_stage()
         self.assertEqual((self.client / "index.html").read_text(), "original")
         self.assertTrue((self.output / ".nojekyll").is_file())
+        self.assertEqual((self.output / "robots.txt").read_text().splitlines(),
+                         ["User-agent: *", "Disallow: /"])
         for file in self.output.rglob("*.html"):
             self.assertIn(stage.ROBOTS, file.read_text())
         self.assertEqual((self.output / "assets/fixture.json").read_text(), "{}")
+
+    def test_crawler_file_stays_out_of_offline_shell(self):
+        self.run_stage()
+        apply_cache = runpy.run_path(str(ROOT / "browser-platform/apply-pages-cache.py"))["apply"]
+        apply_cache(self.output)
+        manifest = json.loads((self.output / "cache-manifest.json").read_text())
+        self.assertIn("index.html", manifest)
+        self.assertNotIn("robots.txt", manifest)
+        self.assertTrue((self.output / "robots.txt").is_file())
 
     def test_offline_module_uses_canonical_url_without_changing_checkout(self):
         original = self.client / "build/main-fixture.js"

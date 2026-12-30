@@ -312,3 +312,8 @@
 - Three fresh loopback Chromium contexts, medians cold/warm/offline to password input 637/665/506 ms, to controller 1948/791/600 ms. HTTP body bytes 9389905/0/0, server cut offline. Local timings vary under load. No Supermium or combat timing.
 - Staged UI first timed out at 25 s after town. Isolated rerun with Playwright logging reached the stage card in 24.9 s, then passed solo entry, HUD and journal with unchanged timeouts and assertions. Investigate slow town rendering, unique missing media and remaining solo routes.
 - Require all push checks and Pages verification. Expected hosted sw.js SHA-256 9a48262bd83b0d4aba98e5288bb8baed71db17aca18413f00be20b002b01ea20.
+
+### Publish the project crawler file without rotating the game cache • 2026-12-30
+- 3f60c63d passed all three workflows including Pages 52643112416. Hosted worker, root entry and preview matched staging. One full loopback Chromium 143 download via worker after shell took 109161 ms and 224154429 body bytes. Offline repeat 385 ms, zero bytes, 9443 paths. Offline lock 575 ms and boss MP3 verified.
+- Project robots.txt returned 404 even though the checked-in policy exists. Stage it from browser-platform and keep it out of the game manifest. The host root has its own policy outside this repository. Project rules alone cannot enforce host-wide exclusion. Retain noindex, nofollow, noarchive on HTML.
+- Full output comparison added only robots.txt. Same worker SHA-256 9a48262bd83b0d4aba98e5288bb8baed71db17aca18413f00be20b002b01ea20 and identical tested game, saves and cache manifest. Rechecked staging and JS 77. Verify new push gates and project file after deploy. Remaining issues above still open.

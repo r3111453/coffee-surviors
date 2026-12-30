@@ -83,6 +83,8 @@ def stage(client, output, root_helper):
     try:
         for name in (*DIRS, *FILES):
             copy_checked(client / name, output / name, client)
+        platform = Path(__file__).resolve().parent
+        copy_checked(platform / "robots.txt", output / "robots.txt", platform)
         unify_offline_module(output)
         subprocess.run([sys.executable, str(root_helper), str(output)], check=True)
     except BaseException:

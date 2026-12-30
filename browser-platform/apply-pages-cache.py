@@ -104,7 +104,8 @@ def apply(root):
         if not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
-        if rel in ('sw.js', 'cache-manifest.json') or rel.startswith('.'):
+        # Crawler instructions are host metadata, never part of the game shell.
+        if rel in ('sw.js', 'cache-manifest.json', 'robots.txt') or rel.startswith('.'):
             continue
         with path.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
