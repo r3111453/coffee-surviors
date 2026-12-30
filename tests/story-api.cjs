@@ -2,6 +2,7 @@
 module.exports=async function storyApi({page,run,cases,project}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
+  await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
   for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
     if(mode==='prior'||mode==='partial'){
@@ -33,6 +34,7 @@ module.exports=async function storyApi({page,run,cases,project}){
             if(action==='settle'&&state.race)await state.race();
             return result;
           }})};
+      state.advance=()=>{clock+=100000};
       state.restart=async()=>{api?.close();api=await createLocalApi(options)};
       state.close=()=>{api.close();store.close();indexedDB.deleteDatabase(name)};
       await state.restart();
@@ -68,7 +70,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       return reply.storyOffers;
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true}]);
-    await page.evaluate(async({doc,job,mode,stage,before})=>{
+    await page.evaluate(async({doc,job,mode,stage,before,promotion})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
@@ -165,7 +167,35 @@ module.exports=async function storyApi({page,run,cases,project}){
         check(JSON.stringify((await send('local-backup-previous')).doc)===JSON.stringify(after),'missing promoted backup');
         const retry=await send('run',{...open,key:'retry-castle'});
         check(retry.run!==id&&retry.storyOffers.length>0,'castle locked after restore');
+        // Reproject using the new offer, never the cancelled run's item IDs.
+        const retryDoc=await window.projectCastleRetry({char:open.char,stage,promotion,
+          doc:recovered.doc,offers:retry.storyOffers,win:true,bossDefeated:true});
+        t.advance();
+        const second={run:retry.run,wid:'settle-retry',rev:2,doc:retryDoc};
+        const paid=await send('save',second);
+        await t.restart();
+        const persisted=await read();
+        check(paid.rev===3&&persisted.value.rev===3&&
+          JSON.stringify(await send('save',second))===JSON.stringify(paid),'retry settlement receipt');
+        const rotated=await send(action);
+        check(rotated.run===retry.run&&rotated.backup.sourceRev===2&&
+          JSON.stringify(rotated.backup.doc)===JSON.stringify(before),'retry snapshot');
+        await send(action,{...undo,rev:3,wid:'obsolete-undo'},409);
+        await send('save',body,409);
+        check((await read()).revision===persisted.revision,'stale request changed retry');
+        const savedAgain=persisted.value.doc;
+        const [promoted]=JSON.parse(savedAgain['characters.v1']);
+        const totals=JSON.parse(savedAgain['achievements.v1']);
+        const bag=JSON.parse(savedAgain['account.v1']).inventory;
+        const grants=persisted.value.runs.filter(r=>r.state==='done'&&r.context.stage===stage);
+        check(promoted.job===job&&promoted.level===70&&promoted.jobLevel===1&&
+          totals.runs===1&&totals.wins===1&&totals.totalKills===1&&totals.kills.high_orc===1,
+          'incorrect promotion or double counters after retry');
+        check(grants.length===1&&grants[0].id===retry.run&&grants[0].settleReply.storyItems.length===1&&
+          bag.length===JSON.parse(before['account.v1']).inventory.length+1&&
+          bag.some(item=>item.uid===grants[0].settleReply.storyItems[0].uid),'duplicate retry loot');
+        check(!(await send('run',{...open,key:'after-retry'})).storyOffers.length,'reward offered again');
       }finally{t.close();delete window.storyTest}
-    },{doc,job,mode,stage,before});
+    },{doc,job,mode,stage,before,promotion});
   }
 };

@@ -133,6 +133,8 @@ async function main(){
    checks.push('first job preset survives native promotion and repeated login without changing profile revision');
    checks.push('training reads the current job before and after migration without writing to IndexedDB');
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
+   await page.evaluate(require('./promotion-recovery.cjs'));
+   checks.push('castle backup rotation survives failed writes and concurrent restores across two connections');
    await require('./story-journal.cjs')({page,run,root});
    checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
    checks.push('authenticated story saves bind run and session, preserve ordinary runs and reject duplicate or racing writes');
