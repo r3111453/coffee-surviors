@@ -86,6 +86,42 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     catch{fail(400,'bad',{field:'character.rules'});}
     if(!object(result)||result.starterGrantsVersion!==1)fail(503,'nativeVersion');
   }
+  // Like standalone.py services, presets belong to a character, outside the
+  // portable game document. Never contend with settlement for a profile write.
+  async function presets(action,b,token) {
+    for(let attempt=0;attempt<8;attempt++){
+      const record=await store.read(PROFILE);
+      const profile=await authorized(record?.value,token);
+      const roster=JSON.parse(profile.doc['characters.v1']??'[]');
+      if(typeof b.char!=='string'||!b.char||!Array.isArray(roster)||
+         !roster.some(c=>c?.id===b.char))fail(404,'missing');
+      const id='presets.v1.'+await digest(b.char);
+      const saved=await store.read(id);
+      const slots=saved?saved.value:Array(10).fill(null);
+      if(!Array.isArray(slots)||slots.length!==10)fail(409,'conflict');
+      if(action==='presets'){
+        return {presets:slots.flatMap((value,slot)=>value===null?[]:[{...value,slot}])};
+      }
+      const {slot,data,name=null}=b;
+      if(action==='presets/forget')slots.fill(null);
+      else {
+        if(!Number.isInteger(slot)||slot<0||slot>=slots.length)fail(400,'bad');
+        if(action==='presets/save'){
+          // Only explicit null clears a slot. A truncated request must not.
+          if(data!==null&&(!object(data)||JSON.stringify(data).length>4096))fail(400,'tooBig');
+          slots[slot]=data===null?null:{data,name:slots[slot]?.name??null,at:Date.now()};
+        }else{
+          if(!slots[slot]||(name!==null&&(typeof name!=='string'||[...name].length>40)))fail(400,'bad');
+          slots[slot].name=name;
+        }
+      }
+      try{
+        await store.write(id,saved?.revision??0,slots,undefined,{id:PROFILE,revision:record.revision});
+        return {ok:true,name:action==='presets/rename'?name:null};
+      }catch(e){if(!(e instanceof RevisionConflict))throw e;}
+    }
+    fail(409,'busy');
+  }
   // Training is a throwaway draft in the original client. Keep its ticket
   // tab-local so even a delayed exit cannot modify a save or solo run.
   let training=null;
@@ -177,6 +213,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         return {next:{...old,names:nextNames},reply:{ok:true}};
       });
     }
+    if((method==='GET'&&action==='presets')||
+       (method==='POST'&&['presets/save','presets/rename','presets/forget'].includes(action)))
+      return presets(action,b,token);
     if(method==='POST'&&(action==='training/open'||action==='training/close')){
       const profile=await authorized((await store.read(PROFILE))?.value,token);
       if(action==='training/close'){
@@ -374,6 +413,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
       try {
         const method=request.method.toUpperCase();
         let body={};
+        if(method==='GET'&&action==='presets')body.char=new URL(request.url).searchParams.get('char');
         if(method!=='GET'){
           try { body=await request.json(); }catch{fail(400,'bad',{field:'request.format'});}
           if(!object(body))fail(400,'bad',{field:'request.format'});

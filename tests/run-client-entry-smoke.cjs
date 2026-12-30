@@ -245,6 +245,59 @@ async function main(){
      await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
      await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
      mark('original town entered');
+     if(process.argv.includes('--presets')){
+       const marker=page.locator('#lobby-labels .lobby-name.npc').filter({hasText:'預設組合卡普拉'});
+       const talk=page.getByRole('button',{name:/與卡普拉交談/});
+       const save=page.locator('#ps-list [data-save="0"]:enabled');
+       const load=page.locator('#ps-list [data-load="0"]:enabled');
+       const open=async()=>{
+         if(!await talk.isVisible()){
+           await marker.waitFor({state:'visible'});
+           // Approach across the plaza first. At spawn the label can be
+           // partly offscreen behind the bottom-left controls.
+           let box=await marker.boundingBox();
+           if(box.x<180){
+             await page.mouse.click(403,750);
+             await page.waitForFunction(()=>Array.from(document.querySelectorAll('#lobby-labels .npc'))
+               .some(n=>n.textContent.includes('預設組合卡普拉')&&n.getBoundingClientRect().x>180));
+             let previous;
+             for(let step=0;step<40;step++){
+               box=await marker.boundingBox();
+               if(previous&&Math.hypot(box.x-previous.x,box.y-previous.y)<1)break;
+               previous=box;
+               await page.waitForTimeout(250);
+             }
+           }
+           await page.mouse.click(box.x+box.width/2,box.y+box.height+12);
+         }
+         await talk.or(save).first().waitFor({timeout:40000});
+         if(!await save.isVisible())await talk.click();
+         await save.waitFor({timeout:20000});
+       };
+       await open();
+       assert.equal(await page.locator('#ps-list [data-save]').count(),3);
+       await save.click();
+       await load.waitFor();
+       mark('saved current character through preset Kafra');
+       await page.locator('#ps-list [data-name="0"]').click();
+       await page.locator('#ps-name-input').fill('單人練功');
+       await page.locator('#ps-name-input').press('Enter');
+       const title=page.locator('#ps-list b').filter({hasText:'單人練功'});
+       await title.waitFor();
+       await page.locator('#ps-close').click();
+       await page.locator('#presets').waitFor({state:'hidden'});
+       await open();
+       await title.waitFor();
+       await load.click();
+       await page.locator('#ps-note').filter({hasText:'已套用預設組合 1。'}).waitFor();
+       mark('renamed, reopened and applied preset in town');
+       await page.locator('#ps-list [data-clear="0"]').click();
+       await page.locator('#npc-options button.primary').click();
+       await page.locator('#ps-list [data-load="0"]').waitFor({state:'detached'});
+       await save.waitFor();
+       mark('cleared only the selected preset');
+       return;
+     }
      const captain=page.locator('#lobby-labels .lobby-name.npc').filter({hasText:'遠征隊長'});
      const firstStage=page.locator('#stg-list .stg-card:visible').filter({hasText:'普隆德拉原野'});
      const talk=page.getByRole('button',{name:/與隊長交談/});

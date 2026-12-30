@@ -355,6 +355,39 @@ try{
    check('training preserves all progress and revision',afterTraining.rev===4&&
      JSON.stringify(afterTraining.doc)===JSON.stringify(beforeTraining.doc));
    check('training cannot submit a draft',(await send('training/save','POST',{doc:{}},rotated.token)).status===501);
+
+   const list=char=>send('presets?char='+encodeURIComponent(char),'GET',undefined,rotated.token,'/project/api/');
+   const preset=(op,body)=>send('presets/'+op,'POST',{char:'one',...body},rotated.token);
+   const data={v:1,j:'swordsman',s:[1,2,3,4,5,6],t:{bash:3},e:{weapon:['u','blade']},
+     c:{u:['card']},d:4,p:'pet',w:{hat:'cap'},future:{x:1}};
+   check('presets authenticate reads and writes',
+     (await send('presets?char=one','GET',undefined,validatedToken)).status===401&&
+     (await send('presets/forget','POST',{char:'one'},validatedToken)).status===401);
+   check('presets require a saved character',(await list('absent')).status===404&&
+     (await preset('save',{char:'absent',slot:0,data})).status===404);
+   check('no presets initially',(await list('one')).body.presets.length===0);
+   check('preset slot bounds and empty rename', (await preset('rename',{slot:0,name:'空'})).status===400&&
+     (await preset('save',{slot:10,data})).status===400&&(await preset('save',{slot:false,data})).status===400);
+   const writes=await Promise.all([9,0,2].map(slot=>preset('save',{slot,data})));
+   check('competing preset writes keep all slots',writes.every(r=>r.body.ok)&&
+     (await list('one')).body.presets.map(p=>p.slot).join(',')==='0,2,9');
+   check('rename preset',(await preset('rename',{slot:0,name:'單人練功'})).body.name==='單人練功');
+   check('invalid changes rejected',(await preset('rename',{slot:0,name:'長'.repeat(41)})).status===400&&
+     (await preset('save',{slot:0,data:{x:'a'.repeat(4096)}})).body.error==='tooBig'&&
+     (await preset('save',{slot:0})).status===400);
+   const firstSlot=(await list('one')).body.presets[0];
+   check('invalid writes did not clear equipment or name',firstSlot.at>0&&firstSlot.name==='單人練功'&&
+     JSON.stringify(firstSlot.data)===JSON.stringify(data));
+   check('overwrite keeps name',(await preset('save',{slot:0,data:{...data,d:5}})).body.ok&&
+     (await list('one')).body.presets[0].name==='單人練功');
+   check('clear one slot only',(await preset('save',{slot:2,data:null})).body.ok&&
+     (await list('one')).body.presets.map(p=>p.slot).join(',')==='0,9');
+   check('character isolation',(await list('two')).body.presets.length===0&&
+     (await preset('save',{char:'two',slot:0,data:{j:'future-job'}})).body.ok&&
+     (await preset('forget',{})).body.ok&&(await list('one')).body.presets.length===0&&
+     (await list('two')).body.presets[0].data.j==='future-job');
+   check('presets leave progress and revision untouched',
+     JSON.stringify((await send('save','GET',undefined,rotated.token)).body)===JSON.stringify(beforeTraining));
  }finally{peer.close();}
 
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';

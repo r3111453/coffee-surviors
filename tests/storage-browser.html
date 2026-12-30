@@ -24,6 +24,9 @@ try {
   assert('different replay rejected', await rejects(() => store.write('a', 0, {score: 99}, 'request-1'), e => /reused/.test(e.message)));
   assert('stale revision rejected', await rejects(() => store.write('a', 1, {}, 'request-3'), e => e instanceof RevisionConflict && e.actual === 2));
   assert('bad JSON rejected', await rejects(() => store.write('a', 2, {value: Infinity}), e => e instanceof TypeError));
+  assert('stale profile guard prevents auxiliary write', await rejects(
+    () => store.write('aux', 0, {}, undefined, {id:'a', revision:1}),
+    e => e instanceof RevisionConflict && e.actual === 2) && await store.read('aux') === null);
   const competing = await openLocalStore({name});
   const writes = await Promise.allSettled([
     store.write('a', 2, {score: 3}, 'request-3'),

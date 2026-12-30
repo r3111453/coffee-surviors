@@ -76,7 +76,7 @@ export async function openLocalStore({name = 'coffee-browser-platform-v1', facto
         return await request(tx.objectStore('documents').get(id)) ?? null;
       });
     },
-    async write(id, expectedRevision, value, mutationId) {
+    async write(id, expectedRevision, value, mutationId, guard) {
       key(id, 'document id');
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
         throw new TypeError('Invalid expected revision');
@@ -93,6 +93,12 @@ export async function openLocalStore({name = 'coffee-browser-platform-v1', facto
             // Return the committed snapshot even if other writes have followed.
             return existing.reply;
           }
+        }
+        // Check session/roster ownership in the same transaction as the
+        // auxiliary write, without advancing the profile's revision.
+        if (guard) {
+          const revision = (await request(docs.get(guard.id)))?.revision ?? 0;
+          if (revision !== guard.revision) throw new RevisionConflict(revision);
         }
         const previous = await request(docs.get(id));
         const current = previous?.revision ?? 0;

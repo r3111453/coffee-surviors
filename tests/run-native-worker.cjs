@@ -68,7 +68,7 @@ async function main(){
        const headers={'content-type':'application/json'};
        if(token)headers['x-session']=token;
        const req=new Request(location.origin+'/api/'+action,{method,headers,body:JSON.stringify(body)});
-       const resp=await api.handle(req,action);
+       const resp=await api.handle(req,action.split('?')[0]);
        return {status:resp.status,body:await resp.json()};
      };
      try{
@@ -91,11 +91,19 @@ async function main(){
          return room.body.job;
        }
        const priorJob=await train(reg.body.token);
+       const preset={v:1,j:priorJob,t:{bash:2},e:{},s:[2,1,1,1,1,1],d:1,p:''};
+       const revision=(await storage.read('local-profile')).revision;
+       const savedPreset=await send('presets/save','POST',{char:'pipe-qa-12',slot:0,data:preset},reg.body.token);
+       if(!savedPreset.body.ok||(await storage.read('local-profile')).revision!==revision)
+         throw Error('Preset write failed or mutated profile');
        const login=await send('login','POST',credentials);
        if(login.status!==200)throw new Error('login '+JSON.stringify(login));
        const stored=(await storage.read('local-profile')).value;
        const second=await send('login','POST',credentials);
        const promotedJob=await train(second.body.token);
+       const list=await send('presets?char=pipe-qa-12','GET',undefined,second.body.token);
+       if(JSON.stringify(list.body.presets[0].data)!==JSON.stringify(preset))
+         throw Error('Lost original job preset during migration');
        return {rev:login.body.rev,doc:login.body.doc,backup:stored.migrationBackup,secondRev:second.body.rev,priorJob,promotedJob};
      }finally{api.close();indexedDB.deleteDatabase(name);}
    },fixtures[0]);
@@ -105,6 +113,7 @@ async function main(){
    assert.equal(integration.rev,2);
    assert.equal(integration.secondRev,2);
    assert.deepEqual([integration.priorJob,integration.promotedJob],['swordsman','knight']);
+   checks.push('first job preset survives native promotion and repeated login without changing profile revision');
    checks.push('training reads the current job before and after migration without writing to IndexedDB');
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
    // Exercise only original native operations, with a small synthetic account.
