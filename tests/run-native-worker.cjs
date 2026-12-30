@@ -26,8 +26,23 @@ async function main(){
      res.end("import '/client/offline-api/native-worker.mjs'; Math.random=()=>"+random+";");
      return;
    }
+   if(url.pathname==='/qa-story.mjs'){
+     res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
+     res.end(`
+       import '/client/offline-api/native-worker-host.mjs';
+       import {nativeTransaction} from '/client/offline-api/native-engine.mjs';
+       import {createStoryJournal} from '/browser-platform/story-run.mjs';
+       import environment from '/client/offline-api/local-environment.mjs';
+       self.onmessage=({data})=>{
+         const journal=createStoryJournal({nativeTransaction,jobs:data.jobs,jobRules:environment.settings.jobs});
+         try{self.postMessage({ok:true,result:journal[data.action](data.args)})}
+         catch(error){self.postMessage({ok:false,error:error.field??error.message})}
+       };
+     `);
+     return;
+   }
    // Restrict the test host to existing/generated JavaScript source.
-   if(!/^\/client\/(build|offline-api)\/[a-zA-Z0-9_.-]+\.(mjs|js)$/.test(url.pathname) && !/^\/browser-platform\/(local-api|local-store)\.mjs$/.test(url.pathname)){res.writeHead(404);res.end();return;}
+   if(!/^\/client\/(build|offline-api)\/[a-zA-Z0-9_.-]+\.(mjs|js)$/.test(url.pathname) && !/^\/browser-platform\/(local-api|local-store|story-run)\.mjs$/.test(url.pathname)){res.writeHead(404);res.end();return;}
    const source=path.join(root,url.pathname.slice(1));
    if(!fs.existsSync(source)){res.writeHead(404);res.end();return;}
    res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
@@ -116,6 +131,8 @@ async function main(){
    checks.push('first job preset survives native promotion and repeated login without changing profile revision');
    checks.push('training reads the current job before and after migration without writing to IndexedDB');
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
+   await require('./story-journal.cjs')({page,run,root});
+   checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
    // Start from the original castle settlement, then exercise all 42
    // specializations through the browser API with disposable saves.
    const catalog=JSON.parse(fs.readFileSync(path.join(root,'admin/talents.json')));

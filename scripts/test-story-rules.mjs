@@ -22,7 +22,8 @@ function finish(input){
 }
 if(project){
   const chunks=[];for await(const c of process.stdin)chunks.push(c);
-  process.stdout.write(JSON.stringify(finish(JSON.parse(Buffer.concat(chunks).toString('utf8')))));process.exit(0);
+  const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  writeFileSync(1,JSON.stringify(process.argv.includes('--batch')?input.map(finish):finish(input)));process.exit(0);
 }
 const fixtures=[];
 for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_castle'?rules.c:rules.J)for(const gender of ['m','f']){

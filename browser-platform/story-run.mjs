@@ -1,0 +1,120 @@
+// Internal story journal transitions. Not exposed as client operations.
+// Host must authenticate, validate save envelopes and CAS the entire returned
+// profile with its write receipt. Never take the journal or clock from the client.
+function check(ok){if(!ok)throw Error('invalidStoryRun');}
+function same(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  return Object.keys(a).length===Object.keys(b).length&&
+    Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));
+}
+function indexed(list,key){
+  check(Array.isArray(list));
+  const map=new Map();
+  for(const item of list){
+    const id=item?.[key];
+    check(typeof id==='string'&&id.length&&!map.has(id));
+    map.set(id,item);
+  }
+  return map;
+}
+const roster=doc=>indexed(JSON.parse(doc['characters.v1']),'id');
+function claimed(runs,char,stage){
+  return runs.some(r=>r.state==='done'&&r.context?.kind==='story-v1'&&
+    r.context.character_id===char&&r.context.stage===stage&&r.settleReply.storyItems.length>0);
+}
+
+// Cumulative counters, collection unlocks and extension fields must survive.
+function preserveProgress(old,current,counters,collections){
+  for(const [key,value] of Object.entries(old)){
+    if(counters.includes(key))check(Number.isFinite(current[key])&&current[key]>=value);
+    else if(collections.includes(key))check(Array.isArray(current[key])&&value.every(v=>current[key].includes(v)));
+    else check(same(value,current[key]));
+  }
+}
+
+// Story runs cannot sell, consume, refine, or reassign existing gear. Only
+// accept the native validator's new items. Keep unrelated save entries intact.
+function protect(doc,next,char,stage,items){
+  const before=roster(doc),after=roster(next);
+  check(before.size===after.size&&before.has(char)&&after.has(char));
+  for(const [id,c] of before)if(id!==char)check(same(c,after.get(id)));
+  const old=before.get(char),updated=after.get(char);
+  const changes=new Set(['record','mvpsDefeated','stagesCleared','level','exp','jobLevel','jobExp']);
+  if(stage==='prt_castle'){
+    changes.add('job');changes.add('localSecondJob');
+    if(old.job!==updated.job)check(!old.stagesCleared?.includes(stage)&&updated.stagesCleared?.includes(stage)&&
+      updated.record.wins===(old.record?.wins??0)+1);
+  }else{
+    changes.add('storyWeapon');changes.add('storyWeaponIds');
+  }
+  for(const key of new Set([...Object.keys(old),...Object.keys(updated)]))
+    if(!changes.has(key))check(same(old[key],updated[key]));
+  check(Number.isSafeInteger(updated.level)&&updated.level>=old.level);
+  if(updated.job===old.job)check(Number.isSafeInteger(updated.jobLevel)&&updated.jobLevel>=old.jobLevel);
+  for(const key of ['stagesCleared','mvpsDefeated'])
+    check((old[key]??[]).every(id=>updated[key]?.includes(id)));
+  if(updated.level===old.level)check(updated.exp>=old.exp);
+  if(updated.job===old.job&&updated.jobLevel===old.jobLevel)check(updated.jobExp>=old.jobExp);
+  preserveProgress(old.record??{},updated.record,['runs','wins','totalKills','totalTime','bestKills','bestLevel','bestTime'],[]);
+  const {kills={},...prior}=JSON.parse(doc['achievements.v1']??'{}');
+  const {kills:results={},...achieved}=JSON.parse(next['achievements.v1']??'{}');
+  preserveProgress(kills,results,Object.keys(kills),[]);
+  preserveProgress(prior,achieved,['runs','wins','totalKills','maxLevel','maxJobLevel'],['jobs','promotions','stages']);
+  const {inventory,...account}=JSON.parse(doc['account.v1']);
+  const {inventory:bag,...current}=JSON.parse(next['account.v1']);
+  check(same(account,current));
+  const expected=indexed([...inventory,...items],'uid'),actual=indexed(bag,'uid');
+  check(expected.size===actual.size);
+  for(const [uid,item] of expected)check(same(item,actual.get(uid)));
+  for(const key of new Set([...Object.keys(doc),...Object.keys(next)])){
+    if(['characters.v1','account.v1','achievements.v1'].includes(key))continue;
+    if(key==='pets.v1'&&!Object.hasOwn(doc,key)&&same(JSON.parse(next[key]),{pets:{}}))continue;
+    check(doc[key]===next[key]);
+  }
+}
+
+export function createStoryJournal({nativeTransaction,jobRules,jobs}){
+  function open({profile,id,request,now}){
+    const {char,stage}=request;
+    const runs=profile.runs??[];
+    check(typeof id==='string'&&id&&Number.isFinite(now)&&!runs.some(r=>r.id===id||r.key===request.key));
+    check(request.storyProtocol===1&&['sunken_story','prt_castle'].includes(stage));
+    check(!Object.hasOwn(request,'party')&&[request.skip,request.inc,request.easy].every(v=>v===undefined||v===false));
+    check([request.mult,request.speed].every(v=>v===undefined||v===1)&&[0,undefined].includes(request.t3));
+    const c=roster(profile.doc).get(char);
+    check(c);
+    if(stage==='prt_castle'){
+      // Check the stored job level before native loading can normalize it.
+      const job=jobs.find(j=>j.id===c.job);
+      check(job&&(job.rank>=2||(Number.isSafeInteger(c.jobLevel)&&c.jobLevel>=50)));
+    }
+    if(stage==='prt_castle'&&!c.promotion){
+      const paths=jobs.filter(j=>j.base===c.job);
+      check(!paths.length||paths.some(j=>jobRules[j.id]!==false));
+    }
+    const offer=nativeTransaction(profile.doc,{op:'storyOffers',char,stage,skip:false});
+    check(offer.version===1&&Array.isArray(offer.offers));
+    if(claimed(runs,char,stage))offer.offers=[];
+    const context={kind:'story-v1',id,stage,character_id:char,started:now,rev:profile.rev,offer};
+    return {context,reply:{run:id,storyOffersVersion:1,storyOffers:structuredClone(offer.offers)}};
+  }
+  function settle({profile,id,next,now}){
+    const entries=profile.runs.filter(r=>r.id===id);
+    check(entries.length===1&&entries[0].state==='open');
+    const [entry]=entries,ctx=entry.context;
+    check(ctx.kind==='story-v1'&&ctx.id===id&&ctx.rev===profile.rev&&now>=ctx.started);
+    const {character_id:char,stage,offer}=ctx;
+    const result=nativeTransaction(profile.doc,{op:'storyValidate',char,stage,offer,next,
+      elapsed:(now-ctx.started)/1000,skip:false,consumed:claimed(profile.runs,char,stage)});
+    check(result.storyGrantsVersion===1&&Array.isArray(result.items));
+    protect(profile.doc,result.doc,char,stage,result.items);
+    check(nativeTransaction(profile.doc,{op:'secondJobsValidate',next:result.doc,jobRules,
+      castle:stage==='prt_castle',growth:true,storyItems:result.items}).ok===true);
+    const reply={storyItems:result.items};
+    if(result.unfinishedStory)reply.unfinishedStory=result.unfinishedStory;
+    const runs=profile.runs.map(r=>r===entry?{...r,state:'done',settleReply:reply}:r);
+    return {next:{...profile,runs,doc:result.doc,rev:profile.rev+1},reply};
+  }
+  return {open,settle};
+}
