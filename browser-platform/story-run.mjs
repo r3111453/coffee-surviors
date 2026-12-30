@@ -254,6 +254,22 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs,rules}){
   return {open,settle};
 }
 
+// Native wa serializes a fixed set of achievement fields. Reattach only
+// omitted extensions from the stored revision before worker validation.
+// Never fill in native fields or overwrite a conflicting submitted value.
+const nativeAchievements=new Set(['kills','runs','wins','totalKills','maxLevel','maxJobLevel',
+  'stages','promotions','jobs','perks','perksOff','seen','dyes']);
+function withStoredExtensions(doc,next){
+  const key='achievements.v1';
+  if(!Object.hasOwn(doc,key))return next;
+  const prior=JSON.parse(doc[key]),proposal=JSON.parse(next[key]);
+  for(const value of [prior,proposal])check(value&&typeof value==='object'&&!Array.isArray(value));
+  const missing=Object.entries(prior).filter(([name])=>
+    !nativeAchievements.has(name)&&!Object.hasOwn(proposal,name));
+  if(!missing.length)return next;
+  return {...next,[key]:JSON.stringify({...proposal,...Object.fromEntries(missing)})};
+}
+
 // Host-side opt-in for the local API. The ordinary run settings hash and
 // published bootstrap are independent of this experimental contract.
 export function createStoryLifecycle({execute,contract,environment,talents,now=Date.now}){
@@ -281,7 +297,7 @@ export function createStoryLifecycle({execute,contract,environment,talents,now=D
     async settle({profile,id,next}){
       const entry=profile.runs.find(r=>r.id===id);
       check(entry?.context.settingsHash===await hash);
-      return execute('settle',{profile,id,next,now:now()});
+      return execute('settle',{profile,id,next:withStoredExtensions(profile.doc,next),now:now()});
     }
   };
 }

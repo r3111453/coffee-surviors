@@ -14,6 +14,8 @@ module.exports=async function storyApi({page,run,cases,project}){
       before['characters.v1']=JSON.stringify([c]);
       before['pets.v1']=JSON.stringify({pets:{poring:{intimacy:749,at:101},lunatic:{intimacy:333,at:102}}});
     }
+    if(mode==='castle'||mode==='ship'||mode==='sharedLoss')
+      before['achievements.v1']=JSON.stringify({future:{history:['保留',null,7]},flag:false});
     if(mode==='sharedLoss'){
       const [active]=JSON.parse(before['characters.v1']);
       const other={...active,id:'other',slot:1,name:'Other',equipped:{},stagesCleared:[stage],
@@ -104,7 +106,7 @@ module.exports=async function storyApi({page,run,cases,project}){
           check((await read()).revision===snapshot.revision,'inactive pet edit committed');
           const stats=JSON.parse(doc['achievements.v1']);
           for(const edit of [{maxLevel:999},{maxJobLevel:1},{promotions:['wizard']},
-            {jobs:[]},{stages:['endless']},{perks:{unexpected:5}},{dyes:['other']},{extra:7}]){
+            {jobs:[]},{stages:['endless']},{perks:{unexpected:5}},{dyes:['other']},{extra:7},{future:{history:[]}},{flag:true}]){
             const bad={...doc,'achievements.v1':JSON.stringify({...stats,...edit})};
             await send('save',{...body,doc:bad},400);
             check((await read()).revision===snapshot.revision,'invalid achievement committed');
@@ -174,6 +176,11 @@ module.exports=async function storyApi({page,run,cases,project}){
         check(runs.find(r=>r.key==='regular-run').state==='open','ordinary journal');
         const roster=JSON.parse(after['characters.v1']),c=roster.find(c=>c.id===open.char);
         const stats=JSON.parse(after['achievements.v1']);
+        if(mode==='castle'||mode==='ship'||mode==='sharedLoss'){
+          check(stats.flag===false&&JSON.stringify(stats.future)===JSON.stringify(JSON.parse(before['achievements.v1']).future),
+            'lost achievement extension');
+          check(reply.doc?.['achievements.v1']===after['achievements.v1'],'missing extension receipt');
+        }
         if(mode==='ship'){
           check(items.length===1&&c.storyWeapon===true&&c.storyWeaponIds.length===1&&
             c.storyWeaponIds[0]===items[0].itemId,'ship weapon receipt');
@@ -256,6 +263,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         checkPets(savedAgain,750);
         const [promoted]=JSON.parse(savedAgain['characters.v1']);
         const totals=JSON.parse(savedAgain['achievements.v1']);
+        check(totals.flag===false&&JSON.stringify(totals.future)===JSON.stringify(stats.future),'retry lost extension');
         const bag=JSON.parse(savedAgain['account.v1']).inventory;
         const grants=persisted.value.runs.filter(r=>r.state==='done'&&r.context.stage===stage);
         check(promoted.job===job&&promoted.level===70&&promoted.jobLevel===1&&
