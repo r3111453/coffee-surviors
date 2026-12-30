@@ -33,6 +33,53 @@ function preserveProgress(old,current,counters,collections){
   }
 }
 
+// Native achievements can be initialized from the roster *after* recording
+// this fight, then incremented again. Reconcile only that precise fallback.
+// Existing totals (including retired characters) always take precedence.
+function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
+  const count=n=>{check(Number.isSafeInteger(n)&&n>=0);return n};
+  const roster=[...before.values()].filter(c=>c.id!=='dev');
+  check(old.id!=='dev');
+  const delta=key=>count(count(updated.record[key])-count(old.record?.[key]??0));
+  const runs=delta('runs'),wins=delta('wins'),totalKills=delta('totalKills');
+  check(runs===1&&wins<=1);
+  for(const [best,gain] of [['bestKills',totalKills],['bestTime',delta('totalTime')]])
+    check(updated.record[best]===Math.max(count(old.record?.[best]??0),gain));
+
+  let corrected=false;
+  for(const [key,gain] of Object.entries({runs,wins,totalKills})){
+    const base=Object.hasOwn(prior,key)?count(prior[key]):
+      roster.reduce((sum,c)=>sum+count(c.record?.[key]??0),0);
+    const target=count(base+gain);
+    if(count(achieved[key])===target)continue;
+    check(!Object.hasOwn(prior,key)&&achieved[key]===target+gain);
+    achieved[key]=target;
+    corrected=true;
+  }
+
+  // Native loading also seeds previously defeated MVPs to at least one.
+  // A newly recorded MVP can therefore get one extra kill on first sight.
+  const known=new Set(roster.flatMap(c=>c.mvpsDefeated??[]));
+  const fresh=new Set((updated.mvpsDefeated??[]).filter(id=>!known.has(id)&&!kills[id]));
+
+  let sum=0;
+  for(const [id,value] of Object.entries(results)){
+    const base=Math.max(count(kills[id]??0),known.has(id)?1:0);
+    const gain=count(count(value)-base);
+
+    sum=count(sum+gain);
+  }
+  if(sum>totalKills){
+    check(sum-totalKills===fresh.size);
+    for(const id of fresh){
+      check(results[id]===2);
+      results[id]--;
+    }
+    corrected=true;
+  }
+  return corrected;
+}
+
 // Story runs cannot sell, consume, refine, or reassign existing gear. Only
 // accept the native validator's new items. Keep unrelated save entries intact.
 function protect(doc,next,char,stage,items){
@@ -54,11 +101,17 @@ function protect(doc,next,char,stage,items){
   if(updated.job===old.job)check(Number.isSafeInteger(updated.jobLevel)&&updated.jobLevel>=old.jobLevel);
   for(const key of ['stagesCleared','mvpsDefeated'])
     check((old[key]??[]).every(id=>updated[key]?.includes(id)));
+  for(const id of updated.mvpsDefeated??[])
+    check(old.mvpsDefeated?.includes(id)||(stage==='prt_castle'&&id==='high_orc'));
+  for(const id of updated.stagesCleared??[])check(id===stage||old.stagesCleared?.includes(id));
   if(updated.level===old.level)check(updated.exp>=old.exp);
   if(updated.job===old.job&&updated.jobLevel===old.jobLevel)check(updated.jobExp>=old.jobExp);
   preserveProgress(old.record??{},updated.record,['runs','wins','totalKills','totalTime','bestKills','bestLevel','bestTime'],[]);
   const {kills={},...prior}=JSON.parse(doc['achievements.v1']??'{}');
   const {kills:results={},...achieved}=JSON.parse(next['achievements.v1']??'{}');
+  check(results&&typeof results==='object'&&!Array.isArray(results));
+  if(reconcileStoryStats(before,old,updated,prior,achieved,kills,results))
+    next['achievements.v1']=JSON.stringify({kills:results,...achieved});
   preserveProgress(kills,results,Object.keys(kills),[]);
   preserveProgress(prior,achieved,['runs','wins','totalKills','maxLevel','maxJobLevel'],['jobs','promotions','stages']);
   const {inventory,...account}=JSON.parse(doc['account.v1']);

@@ -2,8 +2,15 @@
 module.exports=async function storyApi({page,run,cases,project}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
-  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login']]){
-    const {stage,char,promotion,before,job}=cases[i];
+  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial']]){
+    const {stage,char,promotion,before,job}=structuredClone(cases[i]);
+    if(mode==='prior'||mode==='partial'){
+      const [c]=JSON.parse(before['characters.v1']);
+      Object.assign(c.record,{runs:7,wins:3,totalKills:31,totalTime:47,bestTime:16,bestKills:10});
+      before['characters.v1']=JSON.stringify([c]);
+      before['achievements.v1']=JSON.stringify({runs:99,kills:{high_orc:4},
+        ...mode==='prior'?{wins:60,totalKills:340}:{}});
+    }
     const offers=await page.evaluate(async({contract,stage,char,before})=>{
       const {createLocalApi}=await import('/browser-platform/local-api.mjs');
       const {openLocalStore}=await import('/browser-platform/local-store.mjs');
@@ -83,6 +90,14 @@ module.exports=async function storyApi({page,run,cases,project}){
             !value.receipts.some(r=>r.id===body.wid),'lost concurrent save');
           return;
         }
+        if(mode==='ship'){
+          const bad=structuredClone(doc),a=JSON.parse(bad['achievements.v1']);
+          a.runs=999;
+          bad['achievements.v1']=JSON.stringify(a);
+          const snapshot=await read();
+          await send('save',{...body,patch:bad},400);
+          check((await read()).revision===snapshot.revision,'rejected stats committed');
+        }
         if(mode==='loss'){
           for(const key of ['characters.v1','achievements.v1']){
             const obj=JSON.parse(doc[key]);
@@ -100,6 +115,15 @@ module.exports=async function storyApi({page,run,cases,project}){
         const {runs,doc:after}=saved.value,items=runs.find(r=>r.id===id).settleReply.storyItems;
         check(runs.find(r=>r.key==='regular-run').state==='open','ordinary journal');
         const [c]=JSON.parse(after['characters.v1']);
+        const stats=JSON.parse(after['achievements.v1']);
+        if(mode==='prior')check(stats.runs===100&&stats.wins===61&&stats.totalKills===341&&
+          stats.kills.high_orc===5,'account history');
+        else{
+          check(reply.doc?.['achievements.v1']===after['achievements.v1'],'missing corrected document');
+          if(mode==='partial')check(stats.runs===100&&stats.wins===4&&stats.totalKills===32&&
+            stats.kills.high_orc===4,'partial history');
+          else check(stats.runs===1&&stats.wins===(mode==='loss'?0:1)&&stats.totalKills===1,'first fight');
+        }
         if(mode==='loss')check(reply.unfinishedStory.stage===stage&&reply.doc&&items.length===0&&!c.stagesCleared.includes(stage),'loss repair');
         else check(c.job===job&&items.length===1&&JSON.parse(after['account.v1']).inventory.filter(x=>x.uid===items[0].uid).length===1,'grant');
       }finally{t.close();delete window.storyTest}

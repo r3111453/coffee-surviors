@@ -287,6 +287,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
             next={...old,rev,doc:validDoc(result.next.doc),runs:old.runs.map(r=>r===entry?
               {...r,state:'done',settleReply:result.reply}:r)};
             reply.rev=rev;
+            // Return the authoritative counters on retry as well. The legacy
+            // unfinished-story receipt only knows how to remove stage flags.
+            if(next.doc['achievements.v1']!==doc['achievements.v1'])reply.doc=next.doc;
             if(result.reply.unfinishedStory){
               reply.unfinishedStory=result.reply.unfinishedStory;
               if(b.unfinishedStoryReceipt!==1)reply.doc=next.doc;

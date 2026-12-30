@@ -51,6 +51,9 @@ module.exports=async function checkStories({page,run,root}){
         const [c]=JSON.parse(next.doc['characters.v1']);
         const bag=JSON.parse(next.doc['account.v1']).inventory;
         check(c.job===job&&c.level===70&&c.jobLevel===(stage==='prt_castle'?1:50),char);
+        const stats=JSON.parse(next.doc['achievements.v1']);
+        check(stats.runs===1&&stats.wins===1&&stats.totalKills===1&&
+          stats.kills[stage==='prt_castle'?'high_orc':'drake']===1,'double counted story');
         check(next.rev===8&&reply.storyItems.length===1&&next.future.keep===1,'grant');
         check(bag.filter(item=>item.uid===reply.storyItems[0].uid).length===1,'inventory');
         await db.write(char,row.revision,next);
@@ -74,6 +77,11 @@ module.exports=async function checkStories({page,run,root}){
           promoted.job='wizard';
           await reject('settle',{...args,next:{...args.next,'characters.v1':JSON.stringify([promoted])}});
         }
+        for(const mutate of [a=>a.runs=5,a=>a.wins=0,a=>a.totalKills=100,a=>a.kills.poring=7]){
+          const a=JSON.parse(args.next['achievements.v1']);
+          mutate(a);
+          await reject('settle',{...args,next:{...args.next,'achievements.v1':JSON.stringify(a)}});
+        }
         const future=structuredClone(profile);
         future.doc['achievements.v1']=JSON.stringify({extension:{level:37}});
         await reject('settle',{...args,profile:future});
@@ -93,6 +101,13 @@ module.exports=async function checkStories({page,run,root}){
         chars[0].stagesCleared=[stage];ach.stages=[stage];
         const repaired=await window.story('settle',{...args,next:{...loss,
           'characters.v1':JSON.stringify(chars),'achievements.v1':JSON.stringify(ach)}});
+        const lost=JSON.parse(repaired.next.doc['achievements.v1']);
+        check(lost.runs===1&&lost.wins===0&&lost.totalKills===1,'loss stats');
+        for(const mutate of [r=>r.runs=2,r=>r.wins=2,r=>r.bestKills++,r=>r.bestTime++]){
+          const [c]=JSON.parse(loss['characters.v1']);
+          mutate(c.record);
+          await reject('settle',{...args,next:{...loss,'characters.v1':JSON.stringify([c])}});
+        }
         check(repaired.reply.unfinishedStory.stage===stage&&!repaired.reply.storyItems.length,'loss');
         check(!JSON.parse(repaired.next.doc['characters.v1'])[0].stagesCleared.includes(stage),'false victory');
         let conflict=false;
