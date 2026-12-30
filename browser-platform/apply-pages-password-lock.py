@@ -6,6 +6,11 @@ import shutil
 
 ANCHOR = '  const {enableOfflineApiPreview} = await import("./offline-api/offline-bootstrap.mjs");'
 GATE = '  const {requestPlayPassword} = await import("./offline-api/pages-password-lock.mjs");\n  await requestPlayPassword();\n'
+RESUME_PRELOADS = """  for (const link of document.querySelectorAll('link[data-coffee-preload]')) {
+    link.rel = 'modulepreload';
+    link.removeAttribute('data-coffee-preload');
+  }
+"""
 STYLE = """<style id="pages-password-lock-style">
 html[data-pages-locked] body > :not(#pages-password-lock):not(#offline-startup-error) { display: none !important; }
 html[data-pages-locked], html[data-pages-locked] body { background: #171a20 !important; }
@@ -35,7 +40,11 @@ def apply(staging):
     html, root_count = re.subn(r"<html\b", "<html data-pages-locked", html, count=1, flags=re.I)
     if head_count != 1 or root_count != 1:
         raise SystemExit("Unexpected preview structure")
-    html = html.replace(ANCHOR, GATE + ANCHOR, 1)
+    # Avoid parsing game modules while locked. Leave href and crossorigin
+    # intact so the same hints resume before bootstrap on every valid login.
+    html = re.sub(r'<link rel="modulepreload"(?= crossorigin href="\./build/[A-Za-z0-9_-]+\.js")',
+                  '<link data-coffee-preload', html)
+    html = html.replace(ANCHOR, GATE + RESUME_PRELOADS + ANCHOR, 1)
     shutil.copyfile(Path(__file__).with_name("pages-password-lock.mjs"), module)
     preview.write_text(html, encoding="utf-8")
     print("Applied temporary Pages gate before original game initialization")

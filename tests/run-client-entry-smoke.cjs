@@ -281,6 +281,7 @@ async function main(){
          await page.mouse.click(marker.x+marker.width/2,marker.y+marker.height+offset);
        }
        await firstStage.or(talk).or(challenge).first().waitFor({state:'visible',timeout:25000});
+       let menuTimeout=25000;
        if(!await firstStage.isVisible()&&!await challenge.isVisible()){
          await stableMarker();
          if(!await firstStage.isVisible()&&!await challenge.isVisible()){
@@ -290,10 +291,15 @@ async function main(){
              mark('captain prompt moved before interaction, retargeting');
              continue;
            }
-           await talk.click({timeout:10000});
+           // Software rendering can delay Playwright's post-click navigation
+           // check after the menu is already open. Share the existing 10 + 25 s
+           // budget, retaining the full actionability and destination checks.
+           const started=performance.now();
+           await talk.click({timeout:25000});
+           menuTimeout=Math.max(1,Math.min(25000,35000-(performance.now()-started)));
          }
        }
-       await firstStage.or(challenge).first().waitFor({state:'visible',timeout:25000});
+       await firstStage.or(challenge).first().waitFor({state:'visible',timeout:menuTimeout});
        if(await challenge.isVisible()){
          await closeChallenge();
        }
