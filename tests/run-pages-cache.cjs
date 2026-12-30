@@ -179,6 +179,13 @@ async function main(){
     assert.equal(await map(first),'map-A');
     assert.equal(await first.evaluate(()=>sessionStorage.boots),'1');
     assert.equal(await first.evaluate(()=>window.battleMarker),1);
+    // The host already serves B. A resumed map must still come from A.
+    const mapRange=(page,range)=>page.evaluate(async range=>{
+      const r=await fetch('./assets/map.txt',{headers:{Range:range}});
+      return [r.status,r.headers.get('Content-Range'),await r.text()];
+    },range);
+    assert.deepEqual(await mapRange(first,'bytes=4-'),[206,'bytes 4-4/5','A']);
+    assert.deepEqual(await mapRange(first,'bytes=0-1,4-'),[200,null,'map-A']);
     await first.close();
     const version=page=>page.evaluate(()=>fetch('./version.txt').then(r=>r.text()));
     assert.equal(await version(second),'A');
@@ -200,6 +207,9 @@ async function main(){
     assert.equal(await map(next),'map-B');
     assert.equal(await next.evaluate(()=>fetch('./assets/a%20%23%25.txt').then(r=>r.text())),'shared');
     const beforeRange=bytes;
+    assert.deepEqual(await mapRange(next,'bytes=-1'),[206,'bytes 4-4/5','B']);
+    assert.deepEqual(await mapRange(next,'bytes=5-'),[416,'bytes */5','']);
+    assert.equal(await map(next),'map-B');
     const partial=await next.evaluate(async()=>{
       const response=await fetch('./assets/test.wav',{headers:{Range:'bytes=1-3'}});
       return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];

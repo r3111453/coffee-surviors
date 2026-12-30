@@ -276,10 +276,9 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  await fillCache(cache,known,false);
 })()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
-// Media elements request byte slices even when all audio is available offline.
+// A ranged request for any manifest file must stay on the tab's release.
 // Keep only verified whole files in Cache Storage, never partial responses.
-function audioRange(path,headers){
- if(!FILES[path].type.startsWith('audio/'))return;
+function fileRange(path,headers){
  const range=headers.get('range');
  // Ignore a multi-range byte request and send the verified 200 instead of
  // building multipart bodies or letting an old tab read a different release.
@@ -319,7 +318,7 @@ self.addEventListener('fetch',event=>{
  catch{return;}
  if(!Object.prototype.hasOwnProperty.call(FILES,path))return;
  if(event.request.headers.has('range')){
-  const partial=audioRange(path,event.request.headers);
+  const partial=fileRange(path,event.request.headers);
   if(partial)event.respondWith(partial);
   return;
  }
