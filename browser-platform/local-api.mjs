@@ -86,6 +86,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     catch{fail(400,'bad',{field:'character.rules'});}
     if(!object(result)||result.starterGrantsVersion!==1)fail(503,'nativeVersion');
   }
+  // Training is a throwaway draft in the original client. Keep its ticket
+  // tab-local so even a delayed exit cannot modify a save or solo run.
+  let training=null;
   async function dispatch(method,action,b,token) {
     if(action==='health'&&method==='GET') return {ok:true,database:'IndexedDB',mode:'local-api-preview',gameplay:false};
     if(action==='environment'&&method==='GET'&&environmentSnapshot!==undefined)
@@ -173,6 +176,21 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         if(nextNames.length>300)fail(400,'bad',{field:'name.capacity'});
         return {next:{...old,names:nextNames},reply:{ok:true}};
       });
+    }
+    if(method==='POST'&&(action==='training/open'||action==='training/close')){
+      const profile=await authorized((await store.read(PROFILE))?.value,token);
+      if(action==='training/close'){
+        if(training?.session===profile.session&&training.ticket===b.ticket)training=null;
+        return {ok:true};
+      }
+      const roster=JSON.parse(profile.doc['characters.v1']??'[]');
+      const character=Array.isArray(roster)&&typeof b.char==='string'&&b.char&&
+        roster.find(c=>c?.id===b.char);
+      if(!character)fail(404,'missing');
+      if(typeof character.job!=='string'||!character.job)fail(400,'bad',{field:'character.job'});
+      const ticket=random(24);
+      training={session:profile.session,char:character.id,ticket};
+      return {...profileReply(profile),char:character.id,job:character.job,ticket};
     }
     if(action==='save'&&method==='GET') return profileReply(await authorized((await store.read(PROFILE))?.value,token));
     if(action==='save'&&method==='PUT'){

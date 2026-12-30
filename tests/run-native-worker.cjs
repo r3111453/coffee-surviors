@@ -77,11 +77,26 @@ async function main(){
        if(reg.status!==200)throw new Error('register '+JSON.stringify(reg));
        const saved=await send('save','PUT',{rev:0,wid:'workerfixture',doc:fixture},reg.body.token);
        if(saved.status!==200)throw new Error('save '+JSON.stringify(saved));
+       // Resolve the same character from storage on each side of migration.
+       // A room must never rewrite even the internal IndexedDB revision.
+       async function train(token){
+         const before=await storage.read('local-profile');
+         const room=await send('training/open','POST',{char:'pipe-qa-12'},token);
+         if(room.status!==200||!room.body.ticket||room.body.char!=='pipe-qa-12'||
+            room.body.rev!==before.value.rev||JSON.stringify(room.body.doc)!==JSON.stringify(before.value.doc))
+           throw Error('Training projection differs from stored save');
+         const close=await send('training/close','POST',{ticket:room.body.ticket},token);
+         if(!close.body.ok||(await storage.read('local-profile')).revision!==before.revision)
+           throw Error('Training wrote to storage');
+         return room.body.job;
+       }
+       const priorJob=await train(reg.body.token);
        const login=await send('login','POST',credentials);
        if(login.status!==200)throw new Error('login '+JSON.stringify(login));
        const stored=(await storage.read('local-profile')).value;
        const second=await send('login','POST',credentials);
-       return {rev:login.body.rev,doc:login.body.doc,backup:stored.migrationBackup,secondRev:second.body.rev};
+       const promotedJob=await train(second.body.token);
+       return {rev:login.body.rev,doc:login.body.doc,backup:stored.migrationBackup,secondRev:second.body.rev,priorJob,promotedJob};
      }finally{api.close();indexedDB.deleteDatabase(name);}
    },fixtures[0]);
    const expected=JSON.parse(run('node',['scripts/native-ledger.mjs'],JSON.stringify({doc:fixtures[0],body:{op:'secondJobsMigrate'}})));
@@ -89,6 +104,8 @@ async function main(){
    assert.deepEqual(integration.backup,{rev:1,doc:fixtures[0]});
    assert.equal(integration.rev,2);
    assert.equal(integration.secondRev,2);
+   assert.deepEqual([integration.priorJob,integration.promotedJob],['swordsman','knight']);
+   checks.push('training reads the current job before and after migration without writing to IndexedDB');
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
    // Exercise only original native operations, with a small synthetic account.
    const initial={'characters.v1':'[]','account.v1':JSON.stringify({

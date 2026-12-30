@@ -1,0 +1,43 @@
+# 單機職業與素材追蹤
+
+2026-12-30 檢查基準為分支 b248d390。下表依 admin/talents.json 的 jobs 與 nodes 統計。技能欄列出職業目錄中的 ID，包含沿用技能，不把同名技能重複算成新增內容。各節點的等級、依賴、圖示與數值以該檔為準。
+
+## 職業進度
+
+- 一轉 9 職。scripts/test-starter-rules.mjs 驗證男女初始角色。各職仍需逐一實測完整遊玩流程。
+- 二轉 14 職。scripts/test-second-job-rules.mjs 已驗證城堡結算、42 組專精、1,050 個天賦節點與圖示、84 次技能建構檢查及舊巫師進度。仍待驗證實際瀏覽器從轉職任務到結算、重新登入和施放技能的整段流程。忍者和神槍手未列二轉分支。舞孃及其他適用分支需另查。
+- 三轉及四轉均未列於此目錄。職業路線、任務、技能效果、裝備與地圖尚待實作驗證。保留未知職業欄位的測試不代表可玩。
+- 本輪未調整職業、技能、怪物或獎勵數值。
+
+| 階段 | 職業 | 前職 | 天賦節點 | 目錄技能 ID |
+| --- | --- | --- | ---: | --- |
+| 1 | 劍士 (swordsman) | — | 54 | bash, magnum, sword_dance, shield_bash, provoke, demoralizing_shout, endure, hp_recovery |
+| 1 | 魔法師 (mage) | — | 52 | firebolt, coldbolt, lightning, soul_strike, napalm, fire_wall, frost_diver, sight, thunderstorm |
+| 1 | 弓箭手 (archer) | — | 46 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
+| 1 | 服事 (acolyte) | — | 52 | heal, holy_light, ruwach, decrease_agi, signum_crucis, aqua_benedicta, blessing, holy_smite |
+| 1 | 盜賊 (thief) | — | 52 | envenom, sand_attack, hiding, throw_stone, poison_bomb, shadowstep, fan_of_knives, caltrops |
+| 1 | 商人 (merchant) | — | 49 | mammonite, cart_revolution, zeny_rain, cart_rush, vending, crazy_uproar, enlarge_weight |
+| 1 | 跆拳少年 (taekwon) | — | 46 | tornado_kick, heel_drop, roundhouse, counter_kick, sprint |
+| 1 | 忍者 (ninja) | — | 46 | shuriken, kunai, huuma, flaming_petals, lightning_strike |
+| 1 | 神槍手 (gunslinger) | — | 47 | triple_action, rapid_shower, spread_attack, desperado, ground_drift, tracking |
+| 2 | 騎士 (knight) | swordsman | 75 | bash, magnum, sword_dance, shield_bash, provoke, demoralizing_shout, endure, hp_recovery |
+| 2 | 十字軍 (crusader) | swordsman | 75 | bash, magnum, sword_dance, shield_bash, provoke, demoralizing_shout, endure, hp_recovery |
+| 2 | 巫師 (wizard) | mage | 75 | firebolt, coldbolt, lightning, soul_strike, napalm, fire_wall, frost_diver, sight, thunderstorm |
+| 2 | 賢者 (sage) | mage | 75 | firebolt, coldbolt, lightning, soul_strike, napalm, fire_wall, frost_diver, sight, thunderstorm |
+| 2 | 獵人 (hunter) | archer | 75 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
+| 2 | 吟遊詩人 (bard) | archer | 75 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
+| 2 | 祭司 (priest) | acolyte | 75 | heal, holy_light, ruwach, decrease_agi, signum_crucis, aqua_benedicta, blessing, holy_smite |
+| 2 | 武僧 (monk) | acolyte | 75 | heal, holy_light, ruwach, decrease_agi, signum_crucis, aqua_benedicta, blessing, holy_smite |
+| 2 | 刺客 (assassin) | thief | 75 | envenom, sand_attack, hiding, throw_stone, poison_bomb, shadowstep, fan_of_knives, caltrops |
+| 2 | 流氓 (rogue) | thief | 75 | envenom, sand_attack, hiding, throw_stone, poison_bomb, shadowstep, fan_of_knives, caltrops |
+| 2 | 鐵匠 (blacksmith) | merchant | 75 | mammonite, cart_revolution, zeny_rain, cart_rush, vending, crazy_uproar, enlarge_weight |
+| 2 | 鍊金術師 (alchemist) | merchant | 75 | mammonite, cart_revolution, zeny_rain, cart_rush, vending, crazy_uproar, enlarge_weight |
+| 2 | 拳聖 (star_gladiator) | taekwon | 75 | tornado_kick, heel_drop, roundhouse, counter_kick, sprint |
+| 2 | 悟靈士 (soul_linker) | taekwon | 75 | tornado_kick, heel_drop, roundhouse, counter_kick, sprint |
+
+## 素材版本與核對範圍
+
+- 來源為同一倉庫 client/assets，依 client/assets/manifest.json 取得路徑。沿用原作 credits.html 及 legal.html。依專案持有人授權聲明處理，尚未逐檔獨立核實公開散布條款。未匯入外部素材。
+- 本次建置 assets/ 下 9,390 個路徑共 6,751 種 SHA-256。9,387 個與 reference/assets-lock.json 的 7e733d390 版相符。差異為 manifest.json 及 sprites/pet_ms008.json、sprites/pet_ms008.png，均已存在基準分支，保留待核對。實際部署檔案版本依 sw.js 的 FILES 對照。不可因內容相同直接刪除舊路徑。
+- 上表各職均已核對職業圖示、天賦圖示、男女身體 JSON、圖集及調色盤路徑。各身體資料有 idle、walk、attack、cast、hurt、dead 的方向陣列。這項檢查未驗證每幀顯示或武器、頭飾套用。額外身體圖集不代表已有對應可玩職業。
+- 傷害測試沿用 maps/endless、波利與原版試配介面。後續須補各職技能特效對照、缺圖替代及逐職離線視覺測試。

@@ -2,6 +2,7 @@
 // No images, fonts, media, external connections, service workers or audio
 // playback are permitted. This is NOT a playable-game verification.
 const http=require('node:http');
+const assert=require('node:assert/strict');
 const path=require('node:path');
 const fs=require('node:fs');
 const {chromium}=require('playwright');
@@ -308,6 +309,52 @@ async function main(){
      // The adjacent encounter can appear after the card is visible but
      // before a normal click reaches it. Handle that exact overlay once.
      await page.addLocatorHandler(challenge,closeChallenge,{times:1});
+     if(process.argv.includes('--training')){
+       const snapshot=()=>page.evaluate(async()=>{
+         const {openLocalStore}=await import('./offline-api/local-store.mjs');
+         const store=await openLocalStore();
+         try{
+           const {rev,doc,runs}=(await store.read('local-profile')).value;
+           return {rev,doc,runs};
+         }finally{store.close();}
+       });
+       const before=await snapshot();
+       await clickControl('#coffee-training-entry');
+       const hud=page.locator('.coffee-training-hud');
+       await hud.waitFor({state:'visible',timeout:45000});
+       // The original client flushes the first stage menu visit before opening.
+       // Account for that exact write only, then require an unchanged profile.
+       const entered=await snapshot();
+       const [hero]=JSON.parse(before.doc['characters.v1']);
+       const seen='stages-seen.v1.'+hero.id;
+       if(!Object.hasOwn(before.doc,seen)){
+         before.doc[seen]=JSON.stringify(['prontera']);
+         before.rev++;
+       }
+       assert.deepEqual(entered,before,'Unexpected change during training admission');
+       mark('original training room entered');
+       const press=(area,name)=>area.getByRole('button',{name,exact:true}).click({timeout:15000});
+       await press(hud,'模擬受擊');
+       await press(hud,'副本等級與選擇');
+       const dialog=page.locator('.coffee-training-dialog');
+       const level=dialog.locator('input[type=number]');
+       const target=Number(await level.inputValue())+1;
+       await level.fill(String(target));
+       await press(dialog,'套用等級');
+       await press(dialog,'返回測試');
+       await hud.getByText('Lv.'+target,{exact:true}).waitFor({timeout:15000});
+       await press(hud,'離開副本');
+       await press(dialog,'不儲存離開');
+       await hud.waitFor({state:'detached'});
+       await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
+       await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
+       assert.deepEqual(await snapshot(),entered,'Training changed saved progress or run journal');
+       if(report.clickObstructions.length||report.errors.length||report.httpErrors.length||
+          report.blockedTransport.some(event=>event.local&&event.path?.includes('/api/')))
+         throw Error('Training encountered a UI or transport failure');
+       mark('training hit and level change discarded on return to town');
+       return;
+     }
      await firstStage.click({timeout:15000});
      mark('original first stage selected');
      await clickControl('#stg-go');

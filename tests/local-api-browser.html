@@ -331,6 +331,30 @@ try{
    const current=(await send('save','GET',undefined,rotated.token)).body;
    check('session rotation blocks validated save even at unchanged game revision',
      stale.status===409&&current.rev===3&&current.doc.hero===creation.patch.hero);
+
+   // Training is a disposable client draft, even for an unfamiliar later job.
+   const roster=[{id:'one',job:'swordsman'},{id:'two',job:'future-job',gear:[9],skills:{a:4}}];
+   const trainingSave=await send('save','PUT',{rev:3,wid:'training-save-01',
+     patch:{'characters.v1':JSON.stringify(roster),future:'{"value":17}'}},rotated.token);
+   check('training fixture committed',trainingSave.body.rev===4);
+   const beforeTraining=(await send('save','GET',undefined,rotated.token)).body;
+   const openRoom=char=>send('training/open','POST',{char},rotated.token,'/project/api/');
+   const closeRoom=ticket=>send('training/close','POST',{ticket},rotated.token);
+   check('old session cannot enter or close training',
+     (await send('training/open','POST',{char:'one'},validatedToken)).status===401&&
+     (await send('training/close','POST',{},validatedToken)).status===401);
+   check('training rejects unknown character',(await openRoom('absent')).status===404);
+   const first=(await openRoom('one')).body,second=(await openRoom('two')).body;
+   check('training uses saved job and current projection',first.char==='one'&&first.job==='swordsman'&&
+     second.char==='two'&&second.job==='future-job'&&second.rev===4&&
+     JSON.stringify(second.doc)===JSON.stringify(beforeTraining.doc));
+   check('each training room gets a distinct ticket',!!first.ticket&&!!second.ticket&&first.ticket!==second.ticket);
+   check('stale and repeated training exits are harmless',(await closeRoom(first.ticket)).body.ok&&
+     (await closeRoom(second.ticket)).body.ok&&(await closeRoom(second.ticket)).body.ok);
+   const afterTraining=(await send('save','GET',undefined,rotated.token)).body;
+   check('training preserves all progress and revision',afterTraining.rev===4&&
+     JSON.stringify(afterTraining.doc)===JSON.stringify(beforeTraining.doc));
+   check('training cannot submit a draft',(await send('training/save','POST',{doc:{}},rotated.token)).status===501);
  }finally{peer.close();}
 
  result.textContent=JSON.stringify({passed:checks.length,checks},null,2);result.dataset.status='passed';
