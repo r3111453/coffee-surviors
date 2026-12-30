@@ -50,3 +50,9 @@
 - 9 個一轉職業的男女角色共 18 組沉船獎勵，14 個二轉職業的男女角色共 28 組城堡獎勵與轉職。測試使用原版角色投影及隔離的瀏覽器 Worker。驗證內容為單次領獎、保留角色等級 70、城堡二轉後職業等級 1，以及重新開啟 IndexedDB。未開放玩家端劇情，仍需串接正式存檔及任務流程。
 - 核對既有背景與 Pages 檔案內容相同。client/assets/stages/sunken.jpg 的 SHA-256 為 06cc8b93712b9c017a35ee2bdd919ef5a129be6ef9e1150b3f8a7f8a9111e6ec，prt_castle.jpg 為 d16a5c806f1daf462b194c1770eea276a73ef72476eb5437baecd0a7b16efd26。沿用上列來源與授權說明，未引入新素材。
 - 一至四轉目錄、技能、外觀及數值無變動，三、四轉尚未實作。
+
+## 2026-12-30 髮型顯示相容性（基準 fbcecf97）
+
+- 使用既有 client/assets/manifest.json 的 characters.heads。男 64 組、女 83 組，均核對 JSON、圖檔及調色盤的 PNG 標頭與色盤數。來源及使用範圍沿用本表，未新增或移除素材。
+- Pages 角色繪圖時若髮型 ID 不在目錄，暫用同一性別的 parts/head_1_m.json 或 parts/head_1_f.json 及其 PNG、pal.png。版本以 cache-manifest.json 各路徑的 SHA-256 為準。僅替代顯示，不改角色設定。無法處理任意圖檔損壞、缺少身體或未知性別。
+- 一轉、二轉職業及技能清單不變。三、四轉尚未實作。後續補足各職裝備、頭飾及動畫逐幀驗證。

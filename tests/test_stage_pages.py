@@ -52,7 +52,35 @@ class StageTest(unittest.TestCase):
         self.assertNotIn("robots.txt", manifest)
         self.assertTrue((self.output / "robots.txt").is_file())
 
+    def add_renderer(self):
+        chunk = self.client / "build/soul_linker-fixture.js"
+        chunk.write_text("const o=_1(t,e.gender),s=lV(e.gender,e.hair);")
+        parts = self.client / "assets/parts"
+        parts.mkdir()
+        heads = {}
+        for gender in ("m", "f"):
+            name = "head_1_" + gender
+            heads[gender] = {"1": {"json": "parts/" + name + ".json"}}
+            atlas = {"image": name + ".png", "palette": name + ".pal.png"}
+            (parts / (name + ".json")).write_text(json.dumps(atlas))
+            for filename in atlas.values():
+                (parts / filename).write_bytes(b"fixture")
+        (self.client / "assets/manifest.json").write_text(json.dumps({"characters": {"heads": heads}}))
+        return chunk
+
+    def test_missing_fallback_palette_blocks_publication(self):
+        self.add_renderer()
+        (self.client / "assets/parts/head_1_m.pal.png").unlink()
+        with self.assertRaisesRegex(SystemExit, "Missing fallback"):
+            stage.protect_legacy_hair(self.client)
+
+    def test_changed_renderer_blocks_publication(self):
+        self.add_renderer().write_text("new renderer")
+        with self.assertRaisesRegex(SystemExit, "Unexpected character renderer"):
+            stage.protect_legacy_hair(self.client)
+
     def test_offline_module_uses_canonical_url_without_changing_checkout(self):
+        chunk = self.add_renderer()
         original = self.client / "build/main-fixture.js"
         standalone = self.client / "build/main-fixture-offline.js"
         original.write_text('export const transport="online";')
@@ -60,6 +88,9 @@ class StageTest(unittest.TestCase):
         preview = self.client / "offline-api-preview.html"
         preview.write_text('<html><head></head><body><script type="module">await import("./offline-api/offline-bootstrap.mjs");await import("./build/main-fixture-offline.js")</script></body></html>')
         self.run_stage()
+        self.assertNotIn("requestedHead", chunk.read_text())
+        self.assertIn("requestedHead?.json?requestedHead:lV(e.gender,1)",
+                      (self.output / "build" / chunk.name).read_text())
         self.assertEqual(original.read_text(), 'export const transport="online";')
         self.assertEqual(standalone.read_text(), 'export const transport="offline";')
         self.assertEqual((self.output / "build/main-fixture.js").read_text(), standalone.read_text())

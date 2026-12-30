@@ -9,6 +9,8 @@ const {chromium}=require('playwright');
 const full=process.argv[2]==='--pages';
 const root=path.resolve(full?process.argv[3]:path.resolve(__dirname,'../client'));
 if(full&&!process.argv[3])throw Error('Staged Pages path required');
+const legacy=process.argv.includes('--legacy-hair');
+if(legacy&&!full)throw Error('Legacy appearance needs staged Pages');
 const prefix='/coffee-surviors/';
 const entry='offline-api-preview.html';
 const allowed=relative=>relative===entry||relative==='training.css'||relative==='rules.json'||relative==='status.json'||
@@ -164,7 +166,9 @@ async function main(){
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
-   const initialSession=await page.evaluate(async()=>{
+   const fixture=legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))
+     .find(row=>row.job==='knight'&&row.gender==='f').before:null;
+   const initialSession=await page.evaluate(async fixture=>{
      const {enableOfflineApiPreview}=await import('./offline-api/offline-bootstrap.mjs');
      await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
      const response=await fetch('./api/register',{method:'POST',headers:{'content-type':'application/json'},
@@ -172,8 +176,17 @@ async function main(){
      if(!response.ok)throw Error('fixture registration '+response.status);
      const {openLocalStore}=await import('./offline-api/local-store.mjs');
      const store=await openLocalStore();
-     try{return (await store.read('local-profile')).value.session;}finally{store.close();}
-   });
+     try{
+       const {value,revision}=await store.read('local-profile');
+       if(fixture){
+         const [c]=JSON.parse(fixture['characters.v1']);
+         c.look.hair=0;
+         value.doc={...fixture,'characters.v1':JSON.stringify([c])};
+         await store.write('local-profile',revision,value);
+       }
+       return value.session;
+     }finally{store.close();}
+   },fixture);
    mark('disposable profile created');
    await page.goto(origin+prefix+(full?'':entry),{waitUntil:'domcontentloaded',timeout:30000});
    if(full)await page.waitForURL(origin+prefix+entry,{timeout:15000});
@@ -220,19 +233,21 @@ async function main(){
    }
    await page.locator('#charselect').waitFor({state:'visible',timeout:40000});
    mark(full?'original character selection visible in staged Pages build':'original character selection visible without serving media');
-   await clickControl('#btn-create');
-   await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
-   await clickControl('#cc-ok');
-   await page.waitForFunction(async()=>{
-     const {openLocalStore}=await import('./offline-api/local-store.mjs');
-     const store=await openLocalStore();
-     try{
-       const record=await store.read('local-profile');
-       const list=JSON.parse(record?.value.doc?.['characters.v1']??'[]');
-       return list.some(character=>character?.name==='EntrySmoke');
-     }finally{store.close();}
-   },null,{timeout:35000,polling:500});
-   mark('original character creation control committed its local document');
+   if(!legacy){
+     await clickControl('#btn-create');
+     await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
+     await clickControl('#cc-ok');
+     await page.waitForFunction(async()=>{
+       const {openLocalStore}=await import('./offline-api/local-store.mjs');
+       const store=await openLocalStore();
+       try{
+         const record=await store.read('local-profile');
+         const list=JSON.parse(record?.value.doc?.['characters.v1']??'[]');
+         return list.some(character=>character?.name==='EntrySmoke');
+       }finally{store.close();}
+     },null,{timeout:35000,polling:500});
+     mark('original character creation control committed its local document');
+   }
    if(report.clickObstructions.length)throw Error('UI event handlers reached but normal click was obstructed');
    if(full){
      // IndexedDB can commit before the creation dialog returns to the
@@ -245,6 +260,35 @@ async function main(){
      await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
      await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
      mark('original town entered');
+     // Resolve the same cached atlas as the explicit catalog selection.
+     // Frozen input catches any attempt to normalize the character in place.
+     await page.evaluate(async()=>{
+       const {d4:render,gA:load,gC:lookup}=await import('./build/soul_linker-JI7_ZzFw.js');
+       for(const gender of ['m','f']){
+         for(const [hair,id] of [[0,1],[99999,1],['constructor',1],[2,2]]){
+           const look=Object.freeze({gender,hair,hairColor:1,cloth:0});
+           const expected=await load(lookup(gender,id).json,1);
+           for(const job of ['swordsman','knight']){
+             const result=await render(job,look);
+             if(!result.body||result.head!==expected)throw Error('Unexpected atlas for '+job+'/'+gender+'/'+hair);
+           }
+         }
+       }
+     });
+     mark('first and second job male/female head fallback and valid selection');
+     if(legacy){
+       const look=await page.evaluate(async()=>{
+         const {openLocalStore}=await import('./offline-api/local-store.mjs');
+         const store=await openLocalStore();
+         try{return JSON.parse((await store.read('local-profile')).value.doc['characters.v1'])[0].look;}
+         finally{store.close();}
+       });
+       assert.deepEqual(look,{...JSON.parse(fixture['characters.v1'])[0].look,hair:0});
+       assert.deepEqual(report.errors,[]);
+       assert.deepEqual(report.httpErrors,[]);
+       mark('legacy hair preserved on town entry');
+       return;
+     }
      if(process.argv.includes('--presets')){
        const marker=page.locator('#lobby-labels .lobby-name.npc').filter({hasText:'預設組合卡普拉'});
        const talk=page.getByRole('button',{name:/與卡普拉交談/});

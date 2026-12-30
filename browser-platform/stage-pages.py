@@ -4,6 +4,7 @@ No new artwork, music, or gameplay is generated; no external asset source is
 consulted. The original online index is never copied to the output.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import shutil
@@ -45,6 +46,34 @@ def copy_checked(source, target, root):
         raise SystemExit("Missing staged source: " + str(source))
 
 
+def protect_legacy_hair(output):
+    """Limit the fallback to rendering. Editors and save validators need the real ID."""
+    chunks = list((output / "build").glob("soul_linker-*.js"))
+    if len(chunks) != 1:
+        raise SystemExit("Review the shared character renderer before staging")
+    chunk = chunks[0]
+    source = chunk.read_text(encoding="utf-8")
+    lookup = "const o=_1(t,e.gender),s=lV(e.gender,e.hair);"
+    if source.count(lookup) != 1:
+        raise SystemExit("Unexpected character renderer lookup")
+    assets = output / "assets"
+    heads = json.loads((assets / "manifest.json").read_text(encoding="utf-8"))["characters"]["heads"]
+    for gender in ("m", "f"):
+        name = f"head_1_{gender}"
+        part = heads[gender]["1"]
+        if part["json"] != f"parts/{name}.json":
+            raise SystemExit("Unexpected fallback head path")
+        atlas = json.loads((assets / part["json"]).read_text(encoding="utf-8"))
+        for key, suffix in (("image", ".png"), ("palette", ".pal.png")):
+            image = assets / "parts" / (name + suffix)
+            if atlas[key] != image.name or not image.is_file() or not image.stat().st_size:
+                raise SystemExit("Missing fallback head asset: " + image.name)
+    # A legacy ID can be absent or even resolve to an inherited object member.
+    render = ("const o=_1(t,e.gender),requestedHead=lV(e.gender,e.hair),"
+              "s=requestedHead?.json?requestedHead:lV(e.gender,1);")
+    chunk.write_text(source.replace(lookup, render), encoding="utf-8")
+
+
 def unify_offline_module(output):
     """Use one canonical entry URL in the deployed tree.
 
@@ -64,6 +93,7 @@ def unify_offline_module(output):
     standalone = output / "build" / (stem + "-offline.js")
     if not original.is_file() or not standalone.is_file():
         raise SystemExit("Missing generated offline client transport")
+    protect_legacy_hair(output)
     standalone.replace(original)
     html = html.replace(f'await import("./build/{stem}-offline.js")',
                         f'await import("./build/{stem}.js")', 1)
