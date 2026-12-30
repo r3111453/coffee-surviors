@@ -164,7 +164,11 @@ function protect(doc,next,char,stage,items,jobs,rules){
     changes.add('job');changes.add('localSecondJob');
     if(old.job!==updated.job)check(!old.stagesCleared?.includes(stage)&&updated.stagesCleared?.includes(stage)&&
       updated.record.wins===(old.record?.wins??0)+1);
-  }else{
+  }else if(items.length){
+    // Only the native ship grant can set the one-time claim. Without a
+    // grant the ordinary unchanged-field check also protects legacy values.
+    check(items.length===1&&updated.storyWeapon===true&&
+      same(updated.storyWeaponIds,[items[0].itemId]));
     changes.add('storyWeapon');changes.add('storyWeaponIds');
   }
   for(const key of new Set([...Object.keys(old),...Object.keys(updated)]))

@@ -142,6 +142,12 @@ module.exports=async function storyApi({page,run,cases,project}){
           const snapshot=await read();
           await send('save',{...body,patch:bad},400);
           check((await read()).revision===snapshot.revision,'rejected stats committed');
+          const [owner]=JSON.parse(doc['characters.v1']);
+          for(const edit of [{storyWeapon:false},{storyWeaponIds:[-1]}]){
+            const patch={...doc,'characters.v1':JSON.stringify([{...owner,...edit}])};
+            await send('save',{...body,patch},400);
+            check((await read()).revision===snapshot.revision,'invalid weapon claim committed');
+          }
         }
         if(mode==='sharedLoss'){
           const snapshot=await read();
@@ -168,6 +174,10 @@ module.exports=async function storyApi({page,run,cases,project}){
         check(runs.find(r=>r.key==='regular-run').state==='open','ordinary journal');
         const roster=JSON.parse(after['characters.v1']),c=roster.find(c=>c.id===open.char);
         const stats=JSON.parse(after['achievements.v1']);
+        if(mode==='ship'){
+          check(items.length===1&&c.storyWeapon===true&&c.storyWeaponIds.length===1&&
+            c.storyWeaponIds[0]===items[0].itemId,'ship weapon receipt');
+        }
         if(mode==='sharedLoss'){
           check(reply.unfinishedStory.removeAchievement===false&&reply.doc&&items.length===0&&
             !c.stagesCleared.includes(stage)&&stats.stages.includes(stage)&&stats.kills.osiris===1&&
