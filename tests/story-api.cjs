@@ -1,0 +1,108 @@
+// Exercise the real fetch handler, worker and IndexedDB with disposable profiles.
+module.exports=async function storyApi({page,run,cases,project}){
+  const contract=JSON.parse(run('python',['-c',
+    "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
+  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login']]){
+    const {stage,char,promotion,before,job}=cases[i];
+    const offers=await page.evaluate(async({contract,stage,char,before})=>{
+      const {createLocalApi}=await import('/browser-platform/local-api.mjs');
+      const {openLocalStore}=await import('/browser-platform/local-store.mjs');
+      const {createSoloRunLifecycle}=await import('/client/offline-api/solo-run-adapter.mjs');
+      const {createStoryLifecycle}=await import('/browser-platform/story-run.mjs');
+      const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
+      const {default:environment}=await import('/client/offline-api/local-environment.mjs');
+      const {default:talents}=await import('/client/offline-api/local-talents.mjs');
+      const name='story-api-'+crypto.randomUUID(),store=await openLocalStore({name});
+      const credentials={name:'storyqa',password:crypto.randomUUID()};
+      let token,clock=1000,api;
+      const state=window.storyTest={store,credentials};
+      const check=state.check=(ok,label)=>{if(!ok)throw Error(label)};
+      const options={name,runLifecycle:createSoloRunLifecycle({execute:runNativeWorker}),
+        validateDocument:(doc,next)=>runNativeWorker({doc,body:{op:'secondJobsValidate',next,jobRules:environment.settings.jobs},talents}),
+        storyLifecycle:createStoryLifecycle({contract,environment,talents,now:()=>clock,
+          execute:async(action,args)=>{
+            check(!('session' in args.profile||'pass' in args.profile),'private profile');
+            const result=await window.story(action,args);
+            if(action==='settle'&&state.race)await state.race();
+            return result;
+          }})};
+      state.restart=async()=>{api?.close();api=await createLocalApi(options)};
+      state.close=()=>{api.close();store.close();indexedDB.deleteDatabase(name)};
+      await state.restart();
+      const send=state.send=async(action,body,status=200)=>{
+        const method=action==='save'?'PUT':'POST';
+        const response=await api.handle(new Request(location.origin+'/api/'+action,
+          {method,headers:{'x-session':token??''},body:JSON.stringify(body)}),action);
+        const reply=await response.json();
+        check(response.status===status,action+' expected '+status+' got '+response.status+' '+reply.error);
+        if(reply.token)token=reply.token;
+        return reply;
+      };
+      await send('register',credentials);
+      const record=await store.read('local-profile');
+      await store.write('local-profile',record.revision,{...record.value,doc:before,future:{keep:7}});
+      const key='story-request',open=state.open={key,stage,char,storyProtocol:1,sl:true,sd:true,vd:true};
+      for(const bad of [{sl:false},{bv:'bad'},{extra:1},{mult:2},{party:'x'}])
+        await send('run',{...open,...bad},400);
+      const ordinary=await send('run',{key:'regular-run',stage:'prontera',char});
+      const reply=await send('run',open);
+      check(reply.run===(await send('run',open)).run&&reply.cap.mob===Number.MAX_SAFE_INTEGER,'opening receipt');
+      state.id=reply.run;
+      await send('op',{op:'loot',key},403);
+      const pulse={rev:0,wid:'heartbeat',rk:{key},patch:{}};
+      await send('save',{...pulse,run:ordinary.run},403);
+      await send('save',{...pulse,patch:{'characters.v1':null}},400);
+      check((await send('save',pulse)).rev===0,'checkpoint');
+      await state.restart();
+      check((await send('save',pulse)).rev===0,'heartbeat replay');
+      clock+=100000;
+      return reply.storyOffers;
+    },{contract,stage,char,before});
+    const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true}]);
+    await page.evaluate(async({doc,job,mode,stage})=>{
+      const t=window.storyTest,{id,open,send,store,check}=t;
+      const read=()=>store.read('local-profile');
+      try{
+        const body={run:id,wid:'settlement',rev:0,...mode==='ship'?{patch:doc}:{doc}};
+        await send('save',{...body,rk:{key:'regular-run'}},403);
+        if(mode==='login'){
+          await send('login',t.credentials);
+          await send('run',open,403);
+          await send('save',body,403);
+          check((await read()).value.rev===0,'rotated session');
+          return;
+        }
+        if(mode==='race'){
+          t.race=async()=>{
+            const row=await read();
+            await store.write('local-profile',row.revision,{...row.value,rev:1,doc:{...row.value.doc,other:'123'}});
+          };
+          await send('save',body,409);
+          const {value}=await read();
+          check(value.doc.other==='123'&&value.runs.every(r=>r.state==='open')&&
+            !value.receipts.some(r=>r.id===body.wid),'lost concurrent save');
+          return;
+        }
+        if(mode==='loss'){
+          for(const key of ['characters.v1','achievements.v1']){
+            const obj=JSON.parse(doc[key]);
+            if(Array.isArray(obj))obj[0].stagesCleared=[stage];else obj.stages=[stage];
+            doc[key]=JSON.stringify(obj);
+          }
+        }
+        const reply=await send('save',body),saved=await read();
+        check(reply.rev===1&&saved.value.future.keep===7,'profile');
+        await t.restart();
+        check(JSON.stringify(await send('save',body))===JSON.stringify(reply),'lost reply');
+        await send('save',{...body,rev:1},409);
+        await send('save',{...body,wid:'new-intent',rev:1},403);
+        check((await read()).revision===saved.revision,'duplicate write');
+        const {runs,doc:after}=saved.value,items=runs.find(r=>r.id===id).settleReply.storyItems;
+        check(runs.find(r=>r.key==='regular-run').state==='open','ordinary journal');
+        const [c]=JSON.parse(after['characters.v1']);
+        if(mode==='loss')check(reply.unfinishedStory.stage===stage&&reply.doc&&items.length===0&&!c.stagesCleared.includes(stage),'loss repair');
+        else check(c.job===job&&items.length===1&&JSON.parse(after['account.v1']).inventory.filter(x=>x.uid===items[0].uid).length===1,'grant');
+      }finally{t.close();delete window.storyTest}
+    },{doc,job,mode,stage});
+  }
+};

@@ -118,3 +118,35 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs}){
   }
   return {open,settle};
 }
+
+// Host-side opt-in for the local API. The ordinary run settings hash and
+// published bootstrap are independent of this experimental contract.
+export function createStoryLifecycle({execute,contract,environment,talents,now=Date.now}){
+  const settings=environment.settings;
+  const hash=crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({contract,environment,talents})))
+    .then(bytes=>Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join(''));
+  const allowed=new Set(['key','char','stage','storyProtocol','mult','speed','easy','t3','inc','skip','sl','sd','vd','bv']);
+  return {
+    async open({profile,request,id}){
+      const {stage,bv}=request;
+      check(typeof stage==='string'&&Object.hasOwn(contract.stages,stage));
+      check(Object.keys(request).every(k=>allowed.has(k)));
+      const flags=[request.sl,request.sd,request.vd];
+      check(flags.every(x=>x===true)||flags.every(x=>x===false||x===undefined));
+      check(bv===undefined||(typeof bv==='string'&&new Date(bv).toISOString()===bv));
+      const limit=Object.hasOwn(settings.stages,stage)?settings.stages[stage]:settings.difficulty;
+      check(limit===null||(Number.isFinite(limit)&&limit>=1));
+      for(const key of ['*',stage])check(!Object.keys(settings.rewardRules[key]??{}).length);
+      const {context,reply}=await execute('open',{profile,request,id,now:now()});
+      context.settingsHash=await hash;
+      return {context,reply:{...reply,cap:structuredClone(contract.stages[stage]),
+        extraMonsters:structuredClone(settings.stageMonsters[stage]??[]),rewardRules:{},
+        inc:0,used:0,incenseProtocolVersion:1}};
+    },
+    async settle({profile,id,next}){
+      const entry=profile.runs.find(r=>r.id===id);
+      check(entry?.context.settingsHash===await hash);
+      return execute('settle',{profile,id,next,now:now()});
+    }
+  };
+}

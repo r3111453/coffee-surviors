@@ -30,7 +30,9 @@ async function main(){
      res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
      res.end(`
        import '/client/offline-api/native-worker-host.mjs';
-       import {nativeTransaction} from '/client/offline-api/native-engine.mjs';
+       import {nativeTransaction,configureTalents} from '/client/offline-api/native-engine.mjs';
+       import talents from '/client/offline-api/local-talents.mjs';
+       configureTalents(talents);
        import {createStoryJournal} from '/browser-platform/story-run.mjs';
        import environment from '/client/offline-api/local-environment.mjs';
        self.onmessage=({data})=>{
@@ -133,6 +135,7 @@ async function main(){
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
    await require('./story-journal.cjs')({page,run,root});
    checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
+   checks.push('authenticated story saves bind run and session, preserve ordinary runs and reject duplicate or racing writes');
    // Start from the original castle settlement, then exercise all 42
    // specializations through the browser API with disposable saves.
    const catalog=JSON.parse(fs.readFileSync(path.join(root,'admin/talents.json')));

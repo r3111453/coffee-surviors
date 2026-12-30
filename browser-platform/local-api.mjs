@@ -35,9 +35,14 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, environmentSnapshot, validateDocument}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, storyLifecycle, environmentSnapshot, validateDocument}={}) {
   if(validateDocument!==undefined&&typeof validateDocument!=='function')throw new TypeError('Invalid document validator');
   if(runLifecycle!==undefined&&(!object(runLifecycle)||typeof runLifecycle.open!=='function'||typeof runLifecycle.settle!=='function'))throw new TypeError('Invalid run lifecycle adapter');
+  if(storyLifecycle!==undefined&&(!runLifecycle||!validateDocument||typeof storyLifecycle?.open!=='function'||typeof storyLifecycle.settle!=='function'))
+    throw new TypeError('Story preview requires validated solo runs');
+  // Do not send credentials, receipts or unrelated runs to the story worker.
+  const storySnapshot=({rev,doc,runs=[]})=>({rev,doc,runs:runs.filter(r=>r.context?.kind==='story-v1')
+    .map(({id,key,state,context,settleReply})=>({id,key,state,context,settleReply}))});
   if(nativeOperation!==undefined && typeof nativeOperation!=='function')throw new TypeError('Invalid native operation adapter');
   if(migrateDocument!==undefined && typeof migrateDocument!=='function')throw new TypeError('Invalid migration adapter');
   if(environmentSnapshot!==undefined){
@@ -233,8 +238,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     }
     if(action==='save'&&method==='GET') return profileReply(await authorized((await store.read(PROFILE))?.value,token));
     if(action==='save'&&method==='PUT'){
-      // No battle results, reset, rewards or other authoritative mutations are emulated.
-      if(b.run || b.rk || b.wipe || b.skillAck) fail(501,'offlineUnsupported',{action:'save-game-operation'});
+      // Only the explicitly injected preview can process a story envelope.
+      const story=storyLifecycle&&(Object.hasOwn(b,'run')||Object.hasOwn(b,'rk'));
+      if((!story&&(b.run||b.rk))||b.wipe||b.skillAck) fail(501,'offlineUnsupported',{action:'save-game-operation'});
       if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid)) fail(400,'bad',{field:'save.writeId'});
       const signature = await digest(canonical(b));
       return change(async old=>{
@@ -255,6 +261,38 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
             if(v===null)delete doc[k];else Object.defineProperty(doc,k,{value:v,enumerable:true,writable:true,configurable:true});
           }
           validDoc(doc);
+        }
+        if(story){
+          const final=Object.hasOwn(b,'run');
+          if(Object.hasOwn(b,'doc')===Object.hasOwn(b,'patch')||
+             (final&&(typeof b.run!=='string'||!b.run))||
+             (Object.hasOwn(b,'rk')&&(!object(b.rk)||typeof b.rk.key!=='string')))fail(400,'bad');
+          const entry=old.runs?.find(r=>final?r.id===b.run:r.key===b.rk.key);
+          if(!entry||entry.state!=='open'||entry.context?.kind!=='story-v1'||
+             entry.storySession!==old.session||entry.context.rev!==old.rev||
+             (b.rk&&entry.key!==b.rk.key))fail(403,'run');
+          // Heartbeats can confirm an unchanged snapshot. Never mark a run
+          // complete or silently discard changes on an intermediate write.
+          let next=old;
+          const reply={rev:old.rev,...trade()};
+          if(!final){
+            if(canonical(doc)!==canonical(old.doc))fail(400,'runRejected');
+          }else{
+            let result;
+            try{result=await storyLifecycle.settle({profile:storySnapshot(old),id:entry.id,next:doc});}
+            catch{fail(400,'runRejected');}
+            const settled=result?.next?.runs?.find(r=>r.id===entry.id);
+            if(settled?.state!=='done'||!Array.isArray(result.reply?.storyItems))fail(502,'runAdapterInvalid');
+            const rev=old.rev+1;
+            next={...old,rev,doc:validDoc(result.next.doc),runs:old.runs.map(r=>r===entry?
+              {...r,state:'done',settleReply:result.reply}:r)};
+            reply.rev=rev;
+            if(result.reply.unfinishedStory){
+              reply.unfinishedStory=result.reply.unfinishedStory;
+              if(b.unfinishedStoryReceipt!==1)reply.doc=next.doc;
+            }
+          }
+          return {next:{...next,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
         }
         await verifyDocument(old.doc,doc);
         const rev=old.rev+1, reply={rev,...trade()};
@@ -328,12 +366,17 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const records=old.runs??[];
         const prior=records.find(r=>r.key===b.key);
         if(prior){
+          if(prior.context?.kind==='story-v1'&&(!storyLifecycle||prior.storySession!==old.session))fail(403,'run');
           if(prior.openSignature!==signature||prior.state==='cancelled')fail(409,'intent');
           return {reply:prior.openReply};
         }
         const id=random(24);
         let opened;
-        try{opened=await runLifecycle.open({doc:structuredClone(old.doc),request:structuredClone(b),id});}
+        const story=storyLifecycle&&Object.hasOwn(b,'storyProtocol');
+        try{
+          opened=story?await storyLifecycle.open({profile:storySnapshot(old),request:b,id}):
+            await runLifecycle.open({doc:structuredClone(old.doc),request:structuredClone(b),id});
+        }
         catch{fail(400,'runRejected');}
         if(!object(opened)||!object(opened.context)||!object(opened.reply))fail(502,'runAdapterInvalid');
         const doc=Object.hasOwn(opened,'doc')?validDoc(opened.doc):old.doc;
@@ -341,6 +384,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const next={...old,doc,rev:old.rev+Number(changed)};
         const reply={...opened.reply,...(changed?profileReply(next):{}),run:id};
         const entry={id,key:b.key,state:'open',context:opened.context,openSignature:signature,openReply:reply};
+        if(story)entry.storySession=old.session;
         return {next:{...next,runs:[...records,entry]},reply};
       },{retry:false,mergeReservation:true});
     }
@@ -357,7 +401,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         await authorized(old,token);
         const records=old.runs??[];
         const entry=records.find(r=>r.key===b.key);
-        if(!entry||entry.state==='cancelled')fail(403,'run');
+        if(!entry||entry.context?.kind==='story-v1'||entry.state==='cancelled')fail(403,'run');
         if(entry.state==='done'){
           if(entry.settleSignature!==signature)fail(409,'intent');
           return {reply:{...entry.settleReply,...profileReply(old),again:true}};

@@ -29,6 +29,7 @@ module.exports=async function checkStories({page,run,root}){
     offers:opened[i].runs[0].openReply.storyOffers}));
   const project=list=>JSON.parse(run('node',['scripts/test-story-rules.mjs','--project','--batch'],JSON.stringify(list)));
   const projections=project(inputs);
+  await require("./story-api.cjs")({page,run,cases,project});
   const losses=project([0,18].map(i=>({...inputs[i],win:false,bossDefeated:true})));
   await page.evaluate(async({opened,projections,cases,losses})=>{
     const {openLocalStore,RevisionConflict}=await import('/browser-platform/local-store.mjs');

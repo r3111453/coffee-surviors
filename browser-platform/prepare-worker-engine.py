@@ -105,7 +105,7 @@ def read_native_talent_snapshot(settings, root=ROOT):
     return result
 
 
-def read_regular_run_contract(root=ROOT):
+def read_regular_run_contract(root=ROOT, *, story=False):
     """Use the original server's capability function for a limited ordinary-run experiment."""
     rules = json.loads((root / "client" / "rules.json").read_text("utf-8"))
     rewards = json.loads((root / "admin" / "rewards.json").read_text("utf-8"))
@@ -121,9 +121,18 @@ def read_regular_run_contract(root=ROOT):
     cap = namespace["run_cap"]
     stages = {}
     for stage_id, stage in rules["stages"].items():
+        if story:
+            if stage_id in ("sunken_story", "prt_castle") and stage.get("story"):
+                stages[stage_id] = cap(stage_id, {})
+            continue
         if stage_id == "endless" or stage_id in jewel_stages or any(stage.get(flag) for flag in ("story", "arena", "season")):
             continue
         stages[stage_id] = cap(stage_id, {})
+    if story:
+        if len(stages) != 2:
+            raise SystemExit("Missing story stage")
+        jobs = json.loads((root / "admin" / "talents.json").read_text("utf-8"))["jobs"]
+        return {"stages": stages, "jobs": [{k: job.get(k) for k in ("id", "base", "rank")} for job in jobs]}
     if not stages:
         raise SystemExit("No ordinary run capabilities found")
     return {"stages": stages}
