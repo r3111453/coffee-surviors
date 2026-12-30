@@ -116,6 +116,93 @@ async function main(){
    checks.push('first job preset survives native promotion and repeated login without changing profile revision');
    checks.push('training reads the current job before and after migration without writing to IndexedDB');
    checks.push('actual native migration on browser login matches Node','migration backup and revision preserved','repeated login does not migrate twice');
+   // Start from the original castle settlement, then exercise all 42
+   // specializations through the browser API with disposable saves.
+   const catalog=JSON.parse(fs.readFileSync(path.join(root,'admin/talents.json')));
+   const builds=JSON.parse(run('node',['--input-type=module','-e',`
+     import './scripts/native-host.mjs';
+     import {nativeSecondJobCastleSettlement,nativeTransaction} from './native-engine.mjs';
+     import fs from 'node:fs';
+     const {jobs,nodes}=JSON.parse(fs.readFileSync('admin/talents.json'));
+     const result=[];
+     for(const {id,base} of jobs.filter(j=>j.rank===2)){
+       const c={id:'reset-qa',name:'Reset QA',job:base,slot:0,level:1,exp:0,jobLevel:50,jobExp:0,
+         stats:{str:1,agi:1,vit:1,int:1,dex:1,luk:1},talents:{},look:{gender:'m',hair:1,hairColor:0,cloth:0},
+         equipped:{},levelRules:5,starterGiven:true,record:{runs:0,wins:0,totalKills:0,bestTime:0,bestLevel:0,bestKills:0,totalTime:0},
+         stagesCleared:[],mvpsDefeated:[]};
+       const inherited=Object.keys(nodes).find(k=>nodes[k].job===base&&nodes[k].row===0&&nodes[k].branch===0);
+       c.talents[inherited]=1;
+       const doc={'characters.v1':JSON.stringify([c]),'account.v1':JSON.stringify({inventory:[],cards:{},kafra:200,materials:{},unlocks:[]})};
+       const settled=nativeSecondJobCastleSettlement(doc,c.id,id).doc;
+       for(let spec=0;spec<3;spec++){
+         const [promoted]=JSON.parse(settled['characters.v1']);
+         promoted.spec=spec;
+         const skill=Object.keys(nodes).find(k=>nodes[k].job===id&&nodes[k].row===0&&nodes[k].branch===spec&&nodes[k].learn);
+         promoted.talents[skill]=1;
+         nativeTransaction(settled,{op:'secondJobsValidate',next:{...settled,'characters.v1':JSON.stringify([promoted])}});
+         result.push(promoted);
+       }
+     }
+     fs.writeFileSync(1,JSON.stringify(result));process.exit(0);
+   `]));
+   assert.equal(builds.length,42);
+   for(const [id,node] of Object.entries(catalog.nodes))assert.ok(id.startsWith(node.job+'.'));
+   const resets=await page.evaluate(async builds=>{
+     const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
+     const {createLocalApi}=await import('/browser-platform/local-api.mjs');
+     const name='reset-'+crypto.randomUUID();
+     const api=await createLocalApi({name,nativeOperation:(doc,body)=>runNativeWorker({doc,body})});
+     const credentials={name:'reset_qa',password:'test-only-password'};
+     let token,rev=0;
+     async function send(action,body,status=200){
+       const res=await api.handle(new Request(location.origin+'/api/'+action,{
+         method:action==='save'?'PUT':'POST',headers:{'x-session':token??''},body:JSON.stringify(body)
+       }),action);
+       const value=await res.json();
+       if(res.status!==status)throw Error(action+' expected '+status+' got '+res.status+' '+value.error+' at '+rev);
+       return value;
+     }
+     try{
+       token=(await send('register',credentials)).token;
+       const other={id:'other',job:'swordsman',custom:{keep:true}};
+       const results=[];
+       let prior;
+       for(const [i,c] of builds.entries()){
+         const doc={'characters.v1':JSON.stringify([{...c,custom:123},other]),
+           'account.v1':JSON.stringify({inventory:[],cards:{},kafra:200,materials:{},unlocks:[],custom:true}),'future.v1':'[42]'};
+         const body={op:'secondSpecReset',char:c.id,wid:'reset-op-'+i};
+         if(i===0){
+           const poor={...doc,'account.v1':'{"kafra":199,"inventory":[],"cards":{},"materials":{},"unlocks":[]}'};
+           await send('save',{rev:rev++,wid:'reset-poor',doc:poor});
+           await send('op',body,400);
+           await send('op',{...body,char:'missing'},400);
+           await send('op',{...body,char:'other'},400);
+         }
+         await send('save',{rev:rev++,wid:'reset-seed-'+i,doc});
+         if(prior){
+           const stale=await send('op',prior);
+           if(stale.rev!==rev||stale.doc['characters.v1']!==doc['characters.v1'])throw Error('stale build');
+         }
+         const reset=await send('op',body);
+         if(reset.rev!==++rev||JSON.stringify(await send('op',body))!==JSON.stringify(reset))throw Error('duplicate debit');
+         await send('op',{...body,char:'other'},409);
+         results.push(reset.doc);
+         prior=body;
+       }
+       const login=await send('login',credentials);
+       if(login.rev!==rev||JSON.stringify(login.doc)!==JSON.stringify(results.at(-1)))throw Error('reset lost on login');
+       return results;
+     }finally{api.close();indexedDB.deleteDatabase(name);}
+   },builds);
+   for(const [i,doc] of resets.entries()){
+     const {spec,talents,...character}=builds[i];
+     const inherited=Object.fromEntries(Object.entries(talents).filter(([id])=>catalog.nodes[id].job!==character.job));
+     assert.equal(Object.keys(inherited).length,1);
+     assert.deepEqual(JSON.parse(doc['characters.v1']),[{...character,talents:inherited,custom:123},{id:'other',job:'swordsman',custom:{keep:true}}]);
+     assert.deepEqual(JSON.parse(doc['account.v1']),{inventory:[],cards:{},kafra:0,materials:{},unlocks:[],custom:true});
+     assert.equal(doc['future.v1'],'[42]');
+   }
+   checks.push('42 castle builds reset once for 200 Kafra, retaining first job talents and unknown fields');
    // Exercise only original native operations, with a small synthetic account.
    const initial={'characters.v1':'[]','account.v1':JSON.stringify({
      inventory:[{uid:'qa-discard',itemId:1110,cards:[4001],quality:0,affixes:[],tier:1,ilvl:1}],

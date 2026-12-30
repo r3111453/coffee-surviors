@@ -375,7 +375,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
     }
     // Opt-in adapter for a limited set of existing native operations.
     if(action==='op'&&method==='POST'&&nativeOperation){
-      const allowed=new Set(['buy','sell','discard','refine']);
+      const allowed=new Set(['buy','sell','discard','refine','secondSpecReset']);
       if(!allowed.has(b.op))fail(501,'offlineUnsupported',{action:'op/'+String(b.op)});
       if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
       const signature=await digest('native-op:'+canonical(b));
@@ -384,6 +384,8 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const receipt=old.receipts.find(r=>r.id===b.wid);
         if(receipt){
           if(receipt.signature!==signature)fail(409,'intent');
+          // A delayed confirmation must not restore the old build in the UI.
+          if(b.op==='secondSpecReset')return {reply:profileReply(old)};
           return {reply:receipt.reply};
         }
         let outcome;
@@ -399,7 +401,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         const {doc:ignored,...extra}=outcome;
         const reply={...extra,...profileReply(next)};
         return {next:{...next,receipts:[...old.receipts,{id:b.wid,signature,reply}]},reply};
-      },{retry:b.op!=='refine'});
+      },{retry:b.op!=='refine'&&b.op!=='secondSpecReset'});
     }
     if(action==='logout'&&method==='POST')return change(async old=>{
       await authorized(old,token);return {next:{...old,session:null},reply:{ok:true}};
