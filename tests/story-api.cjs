@@ -5,6 +5,12 @@ module.exports=async function storyApi({page,run,cases,project}){
   await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
   for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
+    if(mode==='castle'){
+      const [c]=JSON.parse(before['characters.v1']);
+      c.pet='poring';
+      before['characters.v1']=JSON.stringify([c]);
+      before['pets.v1']=JSON.stringify({pets:{poring:{intimacy:749,at:101},lunatic:{intimacy:333,at:102}}});
+    }
     if(mode==='prior'||mode==='partial'){
       const [c]=JSON.parse(before['characters.v1']);
       Object.assign(c.record,{runs:7,wins:3,totalKills:31,totalTime:47,bestTime:16,bestKills:10});
@@ -69,12 +75,24 @@ module.exports=async function storyApi({page,run,cases,project}){
       clock+=100000;
       return reply.storyOffers;
     },{contract,stage,char,before});
-    const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true}]);
+    const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true,
+      time:mode==='castle'?10:1}]);
     await page.evaluate(async({doc,job,mode,stage,before,promotion})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
         const body={run:id,wid:'settlement',rev:0,...mode==='ship'?{patch:doc}:{doc}};
+        const checkPets=(save,value)=>{
+          const {pets}=JSON.parse(save['pets.v1']);
+          check(pets.poring.intimacy===value&&pets.lunatic.intimacy===333,'incorrect pet recovery');
+        };
+        if(mode==='castle'){
+          const pets=JSON.parse(doc['pets.v1']);
+          pets.pets.lunatic.intimacy++;
+          const snapshot=await read();
+          await send('save',{...body,doc:{...doc,'pets.v1':JSON.stringify(pets)}},400);
+          check((await read()).revision===snapshot.revision,'inactive pet edit committed');
+        }
         await send('save',{...body,rk:{key:'regular-run'}},403);
         if(mode==='login'){
           await send('login',t.credentials);
@@ -157,11 +175,13 @@ module.exports=async function storyApi({page,run,cases,project}){
           return;
         }
         const restored=await send(action,undo);
+        checkPets(after,751);
         await t.restart();
         check(restored.rev===2&&(await send(action,undo)).rev===2,'undo replay');
         await send('save',body,409);
         await send('run',open,409);
         const recovered=(await read()).value;
+        checkPets(recovered.doc,749);
         check(recovered.rev===2&&recovered.future.keep===7&&
           JSON.stringify(recovered.doc)===JSON.stringify(before),'restore after restart');
         check(JSON.stringify((await send('local-backup-previous')).doc)===JSON.stringify(after),'missing promoted backup');
@@ -169,7 +189,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         check(retry.run!==id&&retry.storyOffers.length>0,'castle locked after restore');
         // Reproject using the new offer, never the cancelled run's item IDs.
         const retryDoc=await window.projectCastleRetry({char:open.char,stage,promotion,
-          doc:recovered.doc,offers:retry.storyOffers,win:true,bossDefeated:true});
+          doc:recovered.doc,offers:retry.storyOffers,win:true,bossDefeated:true,time:5});
         t.advance();
         const second={run:retry.run,wid:'settle-retry',rev:2,doc:retryDoc};
         const paid=await send('save',second);
@@ -184,6 +204,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         await send('save',body,409);
         check((await read()).revision===persisted.revision,'stale request changed retry');
         const savedAgain=persisted.value.doc;
+        checkPets(savedAgain,750);
         const [promoted]=JSON.parse(savedAgain['characters.v1']);
         const totals=JSON.parse(savedAgain['achievements.v1']);
         const bag=JSON.parse(savedAgain['account.v1']).inventory;

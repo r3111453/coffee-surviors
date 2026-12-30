@@ -80,6 +80,28 @@ function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
   return corrected;
 }
 
+// Native z_ awards one intimacy per five whole seconds, even on a loss.
+// The native validator bounds the run duration and reconcileStoryStats
+// checks its integer delta. Story eggs are not supported by this protocol.
+function protectPets(doc,next,old,updated){
+  const key='pets.v1';
+  if(!Object.hasOwn(doc,key)){
+    if(Object.hasOwn(next,key))check(same(JSON.parse(next[key]),{pets:{}}));
+    return;
+  }
+  check(Object.hasOwn(next,key));
+  const expected=JSON.parse(doc[key]);
+  const id=old.pet;
+  if(typeof id==='string'&&id&&expected?.pets&&Object.hasOwn(expected.pets,id)){
+    const active=expected.pets[id];
+    const value=active?.intimacy;
+    check(Number.isSafeInteger(value)&&value>=0&&value<=1000);
+    const seconds=updated.record.totalTime-(old.record?.totalTime??0);
+    active.intimacy=Math.min(1000,value+Math.floor(seconds/5));
+  }
+  check(same(expected,JSON.parse(next[key])));
+}
+
 // Story runs cannot sell, consume, refine, or reassign existing gear. Only
 // accept the native validator's new items. Keep unrelated save entries intact.
 function protect(doc,next,char,stage,items){
@@ -120,9 +142,9 @@ function protect(doc,next,char,stage,items){
   const expected=indexed([...inventory,...items],'uid'),actual=indexed(bag,'uid');
   check(expected.size===actual.size);
   for(const [uid,item] of expected)check(same(item,actual.get(uid)));
+  protectPets(doc,next,old,updated);
   for(const key of new Set([...Object.keys(doc),...Object.keys(next)])){
-    if(['characters.v1','account.v1','achievements.v1'].includes(key))continue;
-    if(key==='pets.v1'&&!Object.hasOwn(doc,key)&&same(JSON.parse(next[key]),{pets:{}}))continue;
+    if(['characters.v1','account.v1','achievements.v1','pets.v1'].includes(key))continue;
     check(doc[key]===next[key]);
   }
 }
