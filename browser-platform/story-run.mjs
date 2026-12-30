@@ -80,6 +80,40 @@ function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
   return corrected;
 }
 
+// Native wa derives unlocks and high-water marks from all non-dev characters.
+// SI also records the current job. Keep history from retired characters and
+// require unrelated achievement fields to match their native initial values
+// or the previous save. A story result cannot award perks or dyes.
+function checkAchievements(after,updated,prior,achieved,jobs){
+  const roster=[...after.values()].filter(c=>c.id!=='dev');
+  const stages=new Set(prior.stages??[]),promotions=new Set(prior.promotions??[]);
+  const played=new Set(prior.jobs??[]);
+  let level=prior.maxLevel??0,jobLevel=prior.maxJobLevel??0;
+  for(const c of roster){
+    const job=jobs.find(j=>j.id===c.job);
+    check(job);
+    for(const stage of c.stagesCleared??[])stages.add(stage);
+    const promotion=c.promotion??(job.rank===2?c.job:null);
+    if(promotion)promotions.add(promotion);
+    if(c.record?.runs>0)played.add(job.base??c.job);
+    level=Math.max(level,c.level);
+    jobLevel=Math.max(jobLevel,c.jobLevel,c.localSecondJob?.baseJobLevel??0);
+  }
+  played.add(updated.job);
+  check(achieved.maxLevel===level&&achieved.maxJobLevel===jobLevel);
+  for(const [key,expected] of Object.entries({stages,promotions,jobs:played})){
+    const list=achieved[key];
+    check(Array.isArray(list)&&list.length===expected.size&&list.every(id=>expected.delete(id)));
+  }
+  const defaults={perks:{},perksOff:[],seen:[],dyes:[]};
+  const fields=new Set(['runs','wins','totalKills','maxLevel','maxJobLevel','stages','promotions','jobs']);
+  for(const key of new Set([...Object.keys(defaults),...Object.keys(prior),...Object.keys(achieved)])){
+    if(fields.has(key))continue;
+    check(Object.hasOwn(achieved,key)&&(Object.hasOwn(prior,key)||Object.hasOwn(defaults,key)));
+    check(same(achieved[key],Object.hasOwn(prior,key)?prior[key]:defaults[key]));
+  }
+}
+
 // Native z_ awards one intimacy per five whole seconds, even on a loss.
 // The native validator bounds the run duration and reconcileStoryStats
 // checks its integer delta. Story eggs are not supported by this protocol.
@@ -153,6 +187,7 @@ function protect(doc,next,char,stage,items,jobs,rules){
   if(reconcileStoryStats(before,old,updated,prior,achieved,kills,results))
     next['achievements.v1']=JSON.stringify({kills:results,...achieved});
   preserveProgress(kills,results,Object.keys(kills),[]);
+  checkAchievements(after,updated,prior,achieved,jobs);
   preserveProgress(prior,achieved,['runs','wins','totalKills','maxLevel','maxJobLevel'],['jobs','promotions','stages']);
   const {inventory,...account}=JSON.parse(doc['account.v1']);
   const {inventory:bag,...current}=JSON.parse(next['account.v1']);

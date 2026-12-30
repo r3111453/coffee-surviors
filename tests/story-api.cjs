@@ -9,7 +9,8 @@ module.exports=async function storyApi({page,run,cases,project}){
       const [c]=JSON.parse(before['characters.v1']);
       c.pet='poring';
       c.exp=17;
-      c.talents={'swordsman.0.tempered':1};
+      c.talents={'swordsman.0.tempered':3,'swordsman.0.bash_dmg':5,
+        'swordsman.0.shout_weaken':5,'swordsman.0.deep_cut':2};
       before['characters.v1']=JSON.stringify([c]);
       before['pets.v1']=JSON.stringify({pets:{poring:{intimacy:749,at:101},lunatic:{intimacy:333,at:102}}});
     }
@@ -84,6 +85,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       const read=()=>store.read('local-profile');
       try{
         const body={run:id,wid:'settlement',rev:0,...mode==='ship'?{patch:doc}:{doc}};
+        const retained=c=>JSON.stringify(c.talents)===JSON.stringify(JSON.parse(before['characters.v1'])[0].talents);
         const checkPets=(save,value)=>{
           const {pets}=JSON.parse(save['pets.v1']);
           check(pets.poring.intimacy===value&&pets.lunatic.intimacy===333,'incorrect pet recovery');
@@ -94,6 +96,13 @@ module.exports=async function storyApi({page,run,cases,project}){
           const snapshot=await read();
           await send('save',{...body,doc:{...doc,'pets.v1':JSON.stringify(pets)}},400);
           check((await read()).revision===snapshot.revision,'inactive pet edit committed');
+          const stats=JSON.parse(doc['achievements.v1']);
+          for(const edit of [{maxLevel:999},{maxJobLevel:1},{promotions:['wizard']},
+            {jobs:[]},{stages:['endless']},{perks:{unexpected:5}},{dyes:['other']},{extra:7}]){
+            const bad={...doc,'achievements.v1':JSON.stringify({...stats,...edit})};
+            await send('save',{...body,doc:bad},400);
+            check((await read()).revision===snapshot.revision,'invalid achievement committed');
+          }
           const [broken]=JSON.parse(doc['characters.v1']);
           broken.level++;
           broken.exp=-1;
@@ -183,7 +192,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         }
         const restored=await send(action,undo);
         checkPets(after,751);
-        check(c.exp===42&&c.talents['swordsman.0.tempered']===1,'promotion growth');
+        check(c.exp===42&&retained(c),'promotion growth');
         await t.restart();
         check(restored.rev===2&&(await send(action,undo)).rev===2,'undo replay');
         await send('save',body,409);
@@ -218,7 +227,7 @@ module.exports=async function storyApi({page,run,cases,project}){
         const bag=JSON.parse(savedAgain['account.v1']).inventory;
         const grants=persisted.value.runs.filter(r=>r.state==='done'&&r.context.stage===stage);
         check(promoted.job===job&&promoted.level===70&&promoted.jobLevel===1&&
-          promoted.exp===25&&promoted.talents['swordsman.0.tempered']===1&&
+          promoted.exp===25&&retained(promoted)&&
           totals.runs===1&&totals.wins===1&&totals.totalKills===1&&totals.kills.high_orc===1,
           'incorrect promotion or double counters after retry');
         check(grants.length===1&&grants[0].id===retry.run&&grants[0].settleReply.storyItems.length===1&&

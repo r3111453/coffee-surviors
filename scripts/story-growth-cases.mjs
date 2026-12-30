@@ -6,6 +6,7 @@ import {createStoryJournal} from '../browser-platform/story-run.mjs';
 export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules}){
   const {nodes}=JSON.parse(readFileSync(new URL('../admin/talents.json',import.meta.url)));
   const journal=createStoryJournal({nativeTransaction,jobs,jobRules:{},rules});
+  checkBranches({fixtures,journal,finish,rules});
   let tested=0,rejected=0;
   for(const {stage,char,promotion,job,before} of fixtures){
     for(const mode of ['win','loss','cap']){
@@ -54,4 +55,59 @@ export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules})
     }
   }
   console.log('PASS: '+tested+' native story growth projections, '+rejected+' rejected XP, level or talent edits');
+}
+
+// Allocate via the original legality check. Cover each first-job branch
+// independently and retain account history beyond this character's records.
+function checkBranches({fixtures,journal,finish,rules}){
+  let tested=0,rejected=0;
+  for(const {stage,char,promotion,before,job} of fixtures){
+    for(const branch of [0,1,2]){
+      const doc=structuredClone(before);
+      const [c]=JSON.parse(doc['characters.v1']);
+      const nodes=Object.values(rules.d).filter(n=>n.job===c.job&&n.branch===branch)
+        .sort((a,b)=>a.row-b.row);
+      let spent=0;
+      for(const node of nodes){
+        while(spent<15&&rules.w(node,c.job,c.jobLevel,c.talents,branch)){
+          c.talents[node.id]=(c.talents[node.id]??0)+1;
+          spent++;
+        }
+      }
+      assert.equal(spent,15);
+      assert.ok(Object.keys(c.talents).length>=3);
+      doc['characters.v1']=JSON.stringify([c]);
+      const history={runs:87,wins:29,totalKills:930,maxLevel:97,maxJobLevel:50,
+        stages:['prontera'],jobs:['mage'],promotions:['wizard'],perks:{saved:1},
+        perksOff:['saved'],seen:['previous'],dyes:['old']};
+      doc['achievements.v1']=JSON.stringify(history);
+      const profile={doc,rev:5,runs:[]},id='branch';
+      const request={char,stage,key:id,storyProtocol:1};
+      const {context,reply}=journal.open({profile,request,id,now:0});
+      profile.runs.push({id,key:id,context,state:'open'});
+      const next=finish({doc,char,stage,promotion,offers:reply.storyOffers,win:true});
+      const settle=proposal=>journal.settle({profile,id,next:proposal,now:10000});
+      const saved=settle(next).next.doc;
+      const [after]=JSON.parse(saved['characters.v1']);
+      assert.equal(after.job,job);
+      assert.deepEqual(after.talents,c.talents);
+      assert.deepEqual(after.equipped,c.equipped);
+      const a=JSON.parse(saved['achievements.v1']);
+      assert.equal(a.maxLevel,97);
+      assert.ok(a.stages.includes(stage)&&a.stages.includes('prontera'));
+      assert.ok(a.promotions.includes('wizard')&&(!promotion||a.promotions.includes(promotion)));
+      assert.ok(a.jobs.includes('mage')&&a.jobs.includes(c.job)&&a.jobs.includes(job));
+      for(const field of ['perks','perksOff','seen','dyes'])assert.deepEqual(a[field],history[field]);
+      tested++;
+      for(const edit of [{maxLevel:98},{maxJobLevel:51},{jobs:[...a.jobs,'other']},
+        {stages:[...a.stages,'other']},{promotions:[...a.promotions,'other']},
+        {jobs:[...a.jobs,a.jobs[0]]},{perks:{saved:2}},{extra:1}]){
+        const bad={...next,'achievements.v1':JSON.stringify({...a,...edit})};
+        assert.throws(()=>settle(bad),/invalidStoryRun/,char+' '+JSON.stringify(edit));
+        rejected++;
+      }
+      assert.deepEqual(JSON.parse(doc['achievements.v1']),history);
+    }
+  }
+  console.log('PASS: '+tested+' multi-node story builds, '+rejected+' rejected achievement edits');
 }
