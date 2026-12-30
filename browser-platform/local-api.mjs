@@ -286,6 +286,14 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
             const rev=old.rev+1;
             next={...old,rev,doc:validDoc(result.next.doc),runs:old.runs.map(r=>r===entry?
               {...r,state:'done',settleReply:result.reply}:r)};
+            // Keep one pre-promotion document in the same CAS as the grant.
+            // Never rotate it for a loss, a replay or a non-promotion reward.
+            if(entry.context.stage==='prt_castle'){
+              const jobOf=d=>JSON.parse(d['characters.v1']).find(c=>c.id===entry.context.character_id)?.job;
+              const from=jobOf(old.doc),to=jobOf(next.doc);
+              if(!from||!to)fail(502,'runAdapterInvalid');
+              if(from!==to)next.promotionBackup={run:entry.id,wid:b.wid,snapshot:backup(old.rev,old.doc)};
+            }
             reply.rev=rev;
             // Return the authoritative counters on retry as well. The legacy
             // unfinished-story receipt only knows how to remove stage flags.
@@ -312,7 +320,14 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
       }
       return backup(old.rev,old.doc);
     }
-    if(action==='local-backup'&&method==='POST'){
+    const promotion=storyLifecycle&&action==='local-promotion-backup';
+    if(promotion&&method==='GET'){
+      const old=await authorized((await store.read(PROFILE))?.value,token);
+      if(!old.promotionBackup)fail(404,'noBackup');
+      const {run,snapshot}=old.promotionBackup;
+      return {run,backup:snapshot};
+    }
+    if((action==='local-backup'||promotion)&&method==='POST'){
       if(b.confirmReplace!==true)fail(400,'confirmationRequired');
       if(!Number.isSafeInteger(b.rev)||b.rev<0)fail(400,'bad',{field:'save.revision'});
       if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
@@ -321,7 +336,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
         fail(400,'bad',{field:'backup.format'});
       if(Object.keys(snapshot).some(k=>!['format','sourceRev','doc'].includes(k)))fail(400,'bad',{field:'backup.fields'});
       const doc=validDoc(snapshot.doc);
-      const signature=await digest('backup-restore:'+canonical(b));
+      const signature=await digest((promotion?'promotion-restore:':'backup-restore:')+canonical(b));
       return change(async old=>{
         await authorized(old,token);
         const receipt=old.receipts.find(r=>r.id===b.wid);
@@ -330,6 +345,24 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
           return {reply:receipt.reply};
         }
         if(b.rev!==old.rev)fail(409,'conflict',{rev:old.rev,doc:old.doc});
+        if(promotion){
+          // Only undo the immediately preceding promotion. A later save or
+          // active fight needs separate recovery, never silently discard it.
+          const slot=old.promotionBackup;
+          const entry=old.runs?.find(r=>r.id===slot?.run);
+          if(!slot||slot.run!==b.run||slot.snapshot.sourceRev+1!==old.rev||
+             canonical(slot.snapshot)!==canonical(snapshot)||entry?.state!=='done'||
+             entry.context?.kind!=='story-v1'||entry.context.stage!=='prt_castle'||
+             entry.context.rev!==snapshot.sourceRev||old.runs.some(r=>r.state==='open'))
+            fail(409,'conflict');
+          // Release only this grant. A retry of the original settlement must
+          // not hand the client a stale promoted document after recovery.
+          const rev=old.rev+1,reply={rev,...trade()};
+          const runs=old.runs.map(r=>r===entry?{...r,state:'cancelled'}:r);
+          const receipts=old.receipts.map(r=>r.id===slot.wid?{id:r.id,signature:null}:r);
+          return {next:{...old,doc:slot.snapshot.doc,rev,runs,restoreBackup:backup(old.rev,old.doc),
+            receipts:[...receipts,{id:b.wid,signature,reply}]},reply};
+        }
         // Do not roll back account/session or revision, even when restoring an old document.
         const rev=old.rev+1,reply={rev,...trade()};
         return {next:{...old,doc,rev,restoreBackup:backup(old.rev,old.doc),

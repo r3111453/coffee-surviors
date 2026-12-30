@@ -37,7 +37,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       state.close=()=>{api.close();store.close();indexedDB.deleteDatabase(name)};
       await state.restart();
       const send=state.send=async(action,body,status=200)=>{
-        const method=action==='save'?'PUT':'POST';
+        const method=body===undefined?'GET':action==='save'?'PUT':'POST';
         const response=await api.handle(new Request(location.origin+'/api/'+action,
           {method,headers:{'x-session':token??''},body:JSON.stringify(body)}),action);
         const reply=await response.json();
@@ -45,7 +45,9 @@ module.exports=async function storyApi({page,run,cases,project}){
         if(reply.token)token=reply.token;
         return reply;
       };
+      await send('local-promotion-backup',undefined,401);
       await send('register',credentials);
+      await send('local-promotion-backup',undefined,404);
       const record=await store.read('local-profile');
       await store.write('local-profile',record.revision,{...record.value,doc:before,future:{keep:7}});
       const key='story-request',open=state.open={key,stage,char,storyProtocol:1,sl:true,sd:true,vd:true};
@@ -66,7 +68,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       return reply.storyOffers;
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true}]);
-    await page.evaluate(async({doc,job,mode,stage})=>{
+    await page.evaluate(async({doc,job,mode,stage,before})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
@@ -86,6 +88,7 @@ module.exports=async function storyApi({page,run,cases,project}){
           };
           await send('save',body,409);
           const {value}=await read();
+          check(!value.promotionBackup,'racing backup');
           check(value.doc.other==='123'&&value.runs.every(r=>r.state==='open')&&
             !value.receipts.some(r=>r.id===body.wid),'lost concurrent save');
           return;
@@ -126,7 +129,43 @@ module.exports=async function storyApi({page,run,cases,project}){
         }
         if(mode==='loss')check(reply.unfinishedStory.stage===stage&&reply.doc&&items.length===0&&!c.stagesCleared.includes(stage),'loss repair');
         else check(c.job===job&&items.length===1&&JSON.parse(after['account.v1']).inventory.filter(x=>x.uid===items[0].uid).length===1,'grant');
+        const action='local-promotion-backup';
+        if(mode!=='castle'&&mode!=='prior'){
+          await send(action,undefined,404);
+          return;
+        }
+        const slot=await send(action);
+        check(slot.run===id&&slot.backup.sourceRev===0&&
+          JSON.stringify(slot.backup.doc)===JSON.stringify(before),'pre-promotion snapshot');
+        check(Object.keys(slot).sort().join()==='backup,run'&&
+          Object.keys(slot.backup).sort().join()==='doc,format,sourceRev','private data in backup');
+        const undo={...slot,confirmReplace:true,wid:'undo-castle',rev:1};
+        await send(action,undo,409); // Regular run still open.
+        await send('local-run-cancel',{key:'regular-run',confirmCancel:true});
+        const ready=await read();
+        await send(action,{...undo,confirmReplace:false},400);
+        await send(action,{...undo,run:'other'},409);
+        await send(action,{...undo,rev:0},409);
+        await send(action,{...undo,backup:{...slot.backup,doc:{}}},409);
+        check((await read()).revision===ready.revision,'invalid recovery wrote profile');
+        if(mode==='prior'){
+          await store.write('local-profile',ready.revision,{...ready.value,rev:2,doc:{...after,later:'42'}});
+          await send(action,{...undo,rev:2},409);
+          check((await read()).value.doc.later==='42','lost later progress');
+          return;
+        }
+        const restored=await send(action,undo);
+        await t.restart();
+        check(restored.rev===2&&(await send(action,undo)).rev===2,'undo replay');
+        await send('save',body,409);
+        await send('run',open,409);
+        const recovered=(await read()).value;
+        check(recovered.rev===2&&recovered.future.keep===7&&
+          JSON.stringify(recovered.doc)===JSON.stringify(before),'restore after restart');
+        check(JSON.stringify((await send('local-backup-previous')).doc)===JSON.stringify(after),'missing promoted backup');
+        const retry=await send('run',{...open,key:'retry-castle'});
+        check(retry.run!==id&&retry.storyOffers.length>0,'castle locked after restore');
       }finally{t.close();delete window.storyTest}
-    },{doc,job,mode,stage});
+    },{doc,job,mode,stage,before});
   }
 };
