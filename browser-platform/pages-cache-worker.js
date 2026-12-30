@@ -277,7 +277,13 @@ self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Keep only verified whole files in Cache Storage, never partial responses.
 function audioRange(path,headers){
  if(!FILES[path].type.startsWith('audio/'))return;
- const match=/^bytes=(\d*)-(\d*)$/i.exec(headers.get('range'));
+ const range=headers.get('range');
+ // Ignore a multi-range byte request and send the verified 200 instead of
+ // building multipart bodies or letting an old tab read a different release.
+ if(/^bytes=/i.test(range)&&range.includes(',')){
+  return getFile(path,{requireStored:false}).then(response=>response.clone());
+ }
+ const match=/^bytes=(\d*)-(\d*)$/i.exec(range);
  if(!match||(!match[1]&&!match[2]))return;
  const start=match[1]?Number(match[1]):null;
  const end=match[2]?Number(match[2]):null;

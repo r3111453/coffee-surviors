@@ -211,6 +211,12 @@ async function main(){
       return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];
     });
     assert.deepEqual(resumedAudio,[200,null,0,255,2,3,4,5]);
+    // Multiple slices must not fall through to the network or mix releases.
+    const multiAudio=await next.evaluate(async()=>{
+      const response=await fetch('./assets/test.wav',{headers:{Range:'bytes=0-1, 4-5'}});
+      return [response.status,response.headers.get('Content-Range'),...new Uint8Array(await response.arrayBuffer())];
+    });
+    assert.deepEqual(multiAudio,[200,null,0,255,2,3,4,5]);
     assert.equal(bytes,beforeRange);
     const migrated={rev:2,doc:{...progress,schema:'2'},backup:{rev:1,doc:progress}};
     assert.deepEqual(await profile(next,'login'),migrated);
