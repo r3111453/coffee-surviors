@@ -186,6 +186,9 @@ async function main(){
     },range);
     assert.deepEqual(await mapRange(first,'bytes=4-'),[206,'bytes 4-4/5','A']);
     assert.deepEqual(await mapRange(first,'bytes=0-1,4-'),[200,null,'map-A']);
+    // Unsupported units and malformed offsets must not escape to the B host.
+    for(const range of ['bytes=4-2','items=0-1','bytes=-','bytes=abc'])
+      assert.deepEqual(await mapRange(first,range),[200,null,'map-A'],range);
     await first.close();
     const version=page=>page.evaluate(()=>fetch('./version.txt').then(r=>r.text()));
     assert.equal(await version(second),'A');
@@ -207,6 +210,7 @@ async function main(){
     assert.equal(await map(next),'map-B');
     assert.equal(await next.evaluate(()=>fetch('./assets/a%20%23%25.txt').then(r=>r.text())),'shared');
     const beforeRange=bytes;
+    assert.deepEqual(await mapRange(next,'bytes=4-2'),[200,null,'map-B']);
     assert.deepEqual(await mapRange(next,'bytes=-1'),[206,'bytes 4-4/5','B']);
     assert.deepEqual(await mapRange(next,'bytes=5-'),[416,'bytes */5','']);
     assert.equal(await map(next),'map-B');

@@ -84,8 +84,6 @@ test('audio ranges share verified content and never replace the full cached body
       respondWith(promise){result=promise;}});
     return result;
   };
-  for(const range of ['bytes=-','items=1-','bytes=3-2'])
-    assert.equal(read(range),undefined);
   const cases=[['bytes=0-1',0,1],['bytes=2-',2,5],['bytes=-2',4,5],['bytes=4-99',4,5],['bytes=-99',0,5]];
   await Promise.all(cases.map(async([range,start,end])=>{
     const r=await read(range);
@@ -108,7 +106,7 @@ test('audio ranges share verified content and never replace the full cached body
     assert.equal(full.headers.get('Content-Range'),null);
     assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes);
   }
-  for(const range of ['bytes=0-1,3-4','BYTES=0-1, -2, 4-']){
+  for(const range of ['bytes=-','items=1-','bytes=3-2','bytes=abc','bytes=0-1,3-4','BYTES=0-1, -2, 4-']){
     const full=await read(range,{'If-Range':'"old"'});
     assert.equal(full.status,200);
     assert.equal(full.headers.get('Content-Range'),null);

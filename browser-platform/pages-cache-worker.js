@@ -280,11 +280,6 @@ self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 // Keep only verified whole files in Cache Storage, never partial responses.
 function fileRange(path,headers){
  const range=headers.get('range');
- // Ignore a multi-range byte request and send the verified 200 instead of
- // building multipart bodies or letting an old tab read a different release.
- if(/^bytes=/i.test(range)&&range.includes(',')){
-  return getFile(path,{requireStored:false}).then(response=>response.clone());
- }
  const match=/^bytes=(\d*)-(\d*)$/i.exec(range);
  if(!match||(!match[1]&&!match[2]))return;
  const start=match[1]?Number(match[1]):null;
@@ -319,8 +314,9 @@ self.addEventListener('fetch',event=>{
  if(!Object.prototype.hasOwnProperty.call(FILES,path))return;
  if(event.request.headers.has('range')){
   const partial=fileRange(path,event.request.headers);
-  if(partial)event.respondWith(partial);
-  return;
+  if(partial)return event.respondWith(partial);
+  // Ignore invalid, unsupported or multipart ranges. Fall through to the
+  // verified full response so the host cannot substitute a newer release.
  }
  // Only fetch consumers need a private stream. Background checks discard the result.
  event.respondWith(getFile(path,{requireStored:false}).then(response=>response.clone()));
