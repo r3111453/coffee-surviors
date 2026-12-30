@@ -1,3 +1,4 @@
+import {checkStoryRoster} from './story-roster-cases.mjs';
 import {checkStoryGrowth} from './story-growth-cases.mjs';
 import './native-host.mjs';
 import {checkStoryPets} from './story-pet-cases.mjs';
@@ -44,6 +45,7 @@ for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_c
   fixtures.push({stage,job:job.id,gender,promotion,char:c.id,before});
 }
 assert.equal(fixtures.length,46);
+checkStoryRoster({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryGrowth({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryPets({fixtures,nativeTransaction,finish,rules,jobs:[...rules.J,...rules.c]});
 for(const stage of ['sunken_story','prt_castle']){

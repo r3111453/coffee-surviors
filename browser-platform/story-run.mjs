@@ -61,6 +61,9 @@ function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
   // A newly recorded MVP can therefore get one extra kill on first sight.
   const known=new Set(roster.flatMap(c=>c.mvpsDefeated??[]));
   const fresh=new Set((updated.mvpsDefeated??[]).filter(id=>!known.has(id)&&!kills[id]));
+  // wa seeds all roster MVPs even when a legacy account lacks a kills map.
+  // Iterating results alone would accept an omitted entry or a zero first kill.
+  for(const id of [...known,...fresh])check(Object.hasOwn(results,id)&&count(results[id])>=1);
 
   let sum=0;
   for(const [id,value] of Object.entries(results)){

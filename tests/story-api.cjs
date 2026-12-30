@@ -3,7 +3,7 @@ module.exports=async function storyApi({page,run,cases,project}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
   await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
-  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial']]){
+  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
     if(mode==='castle'){
       const [c]=JSON.parse(before['characters.v1']);
@@ -13,6 +13,12 @@ module.exports=async function storyApi({page,run,cases,project}){
         'swordsman.0.shout_weaken':5,'swordsman.0.deep_cut':2};
       before['characters.v1']=JSON.stringify([c]);
       before['pets.v1']=JSON.stringify({pets:{poring:{intimacy:749,at:101},lunatic:{intimacy:333,at:102}}});
+    }
+    if(mode==='sharedLoss'){
+      const [active]=JSON.parse(before['characters.v1']);
+      const other={...active,id:'other',slot:1,name:'Other',equipped:{},stagesCleared:[stage],
+        mvpsDefeated:['osiris'],record:{...active.record,runs:7,wins:3,totalKills:56}};
+      before['characters.v1']=JSON.stringify([active,other]);
     }
     if(mode==='prior'||mode==='partial'){
       const [c]=JSON.parse(before['characters.v1']);
@@ -78,7 +84,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       clock+=100000;
       return reply.storyOffers;
     },{contract,stage,char,before});
-    const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss',bossDefeated:true,
+    const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss'&&mode!=='sharedLoss',bossDefeated:true,
       time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
     await page.evaluate(async({doc,job,mode,stage,before,promotion})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
@@ -137,10 +143,17 @@ module.exports=async function storyApi({page,run,cases,project}){
           await send('save',{...body,patch:bad},400);
           check((await read()).revision===snapshot.revision,'rejected stats committed');
         }
-        if(mode==='loss'){
+        if(mode==='sharedLoss'){
+          const snapshot=await read();
+          const stats=JSON.parse(doc['achievements.v1']);
+          delete stats.kills.osiris;
+          await send('save',{...body,doc:{...doc,'achievements.v1':JSON.stringify(stats)}},400);
+          check((await read()).revision===snapshot.revision,'missing roster MVP committed');
+        }
+        if(mode==='loss'||mode==='sharedLoss'){
           for(const key of ['characters.v1','achievements.v1']){
             const obj=JSON.parse(doc[key]);
-            if(Array.isArray(obj))obj[0].stagesCleared=[stage];else obj.stages=[stage];
+            if(Array.isArray(obj))obj.find(c=>c.id===open.char).stagesCleared=[stage];else obj.stages=[stage];
             doc[key]=JSON.stringify(obj);
           }
         }
@@ -153,8 +166,17 @@ module.exports=async function storyApi({page,run,cases,project}){
         check((await read()).revision===saved.revision,'duplicate write');
         const {runs,doc:after}=saved.value,items=runs.find(r=>r.id===id).settleReply.storyItems;
         check(runs.find(r=>r.key==='regular-run').state==='open','ordinary journal');
-        const [c]=JSON.parse(after['characters.v1']);
+        const roster=JSON.parse(after['characters.v1']),c=roster.find(c=>c.id===open.char);
         const stats=JSON.parse(after['achievements.v1']);
+        if(mode==='sharedLoss'){
+          check(reply.unfinishedStory.removeAchievement===false&&reply.doc&&items.length===0&&
+            !c.stagesCleared.includes(stage)&&stats.stages.includes(stage)&&stats.kills.osiris===1&&
+            stats.runs===8&&stats.wins===3&&stats.totalKills===57,'shared loss history');
+          check(JSON.stringify(roster.find(c=>c.id==='other'))===JSON.stringify(JSON.parse(before['characters.v1'])[1]),
+            'changed idle character');
+          await send('local-promotion-backup',undefined,404);
+          return;
+        }
         if(mode==='prior')check(stats.runs===100&&stats.wins===61&&stats.totalKills===341&&
           stats.kills.high_orc===5,'account history');
         else{
