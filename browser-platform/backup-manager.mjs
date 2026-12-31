@@ -2,16 +2,41 @@
 import {createLocalApi,backupRoster,validateBackup} from './local-api.mjs';
 const $=id=>document.getElementById(id);
 let api;
-try{api=await createLocalApi();}
+try{api=await createLocalApi({promotionRecovery:true});}
 catch(error){$('sign-in').disabled=true;$('status').textContent='無法開啟本機資料庫。請確認瀏覽器允許 IndexedDB。';throw error;}
 const maxBytes=64*1024*1024;
 let token=null,current=null,previous=null,selected=null,pending=[],busy=false,selectionVersion=0;
 const controls=['sign-in','refresh','export-current','export-previous','backup-file','confirm','restore','sign-out','pending-run','confirm-cancel','cancel-run'];
+// Standalone recovery also works without the game bundle. Labels from admin/talents.json.
+const jobs={
+  swordsman:'劍士',mage:'魔法師',archer:'弓箭手',acolyte:'服事',thief:'盜賊',
+  merchant:'商人',taekwon:'跆拳少年',ninja:'忍者',gunslinger:'神槍手',
+  knight:'騎士',crusader:'十字軍',wizard:'巫師',sage:'賢者',hunter:'獵人',bard:'吟遊詩人',
+  priest:'祭司',monk:'武僧',assassin:'刺客',rogue:'流氓',blacksmith:'鐵匠',
+  alchemist:'鍊金術師',star_gladiator:'拳聖',soul_linker:'悟靈士'
+};
+const jobName=id=>Object.hasOwn(jobs,id)?jobs[id]:id;
+let promotion=null;
+const panel=document.createElement('section');
+panel.hidden=true;
+panel.innerHTML=`<h2>撤銷上次城堡轉職</h2>
+<p id="promotion-review" style="overflow-wrap:anywhere"></p>
+<p>撤銷會還原轉職前的整份存檔，移除該場獎勵並允許重新挑戰。系統會以目前存檔取代「上次還原前的存檔」。如需保留舊備份，請先匯出。</p>
+<label><input type="checkbox" id="confirm-promotion"> 我確認要撤銷這次轉職與該場獎勵。</label>
+<button id="undo-promotion" type="button" disabled>撤銷轉職</button>`;
+$('export-previous').closest('section').after(panel);
+const approve=$('confirm-promotion'),undo=$('undo-promotion');
+function clearPromotion(){
+  promotion=null;panel.hidden=true;approve.checked=false;
+  $('promotion-review').textContent='';
+}
 function status(message){$('status').textContent=message;}
 function render(){
   $('login').hidden=!!token;$('manager').hidden=!token;
   $('revision').textContent=current?'目前版本：'+current.sourceRev+'；資料項目：'+Object.keys(current.doc).length:'尚未載入存檔。';
   for(const id of controls)$(id).disabled=busy;
+  approve.disabled=busy||!promotion||pending.length>0;
+  undo.disabled=approve.disabled||!approve.checked;
   $('export-current').disabled=busy||!current;
   $('export-previous').disabled=busy||!previous;
   $('confirm').disabled=busy||!current||!selected;
@@ -82,7 +107,7 @@ function setPending(items){
   $('confirm-cancel').checked=false;
 }
 function reset(){
-  token=null;current=null;previous=null;clearSelection();setPending([]);render();
+  clearPromotion();token=null;current=null;previous=null;clearSelection();setPending([]);render();
 }
 async function request(action,method='GET',body){
   const headers={'content-type':'application/json'};
@@ -99,12 +124,27 @@ async function request(action,method='GET',body){
   return result;
 }
 async function refresh(){
+  clearPromotion();
   const next=await request('local-backup');
   if(current?.sourceRev!==next.sourceRev)$('confirm').checked=false;
   current=next;reviewProgress();
   try{previous=await request('local-backup-previous');}
   catch(error){if(error.status===404)previous=null;else throw error;}
   setPending((await request('local-runs')).pending);
+  let slot;
+  try{slot=await request('local-promotion-backup');}
+  catch(error){if(error.status===404||error.status===501)return;throw error;}
+  // Never offer an old promotion as a generic whole-document restore.
+  if(slot.backup?.sourceRev+1!==current.sourceRev)return;
+  try{
+    const before=backupRoster(validateBackup(slot.backup)),after=backupRoster(current.doc);
+    const changes=[...after].filter(([id,c])=>before.has(id)&&before.get(id).job!==c.job);
+    if(changes.length!==1||before.size!==after.size||[...before.keys()].some(id=>!after.has(id)))return;
+    const [[id,c]]=changes;
+    $('promotion-review').textContent=(c.name||id)+'（'+jobName(c.job)+' → '+jobName(before.get(id).job)+'），回到版本 '+slot.backup.sourceRev+' 的進度。'+
+      (pending.length?'仍有未完成流程，暫時無法撤銷。':'');
+    promotion=slot;panel.hidden=false;
+  }catch{clearPromotion()} // A malformed slot must not prevent normal export.
 }
 function explain(error){
   if(error.status===401)return '帳號、密碼不正確，或登入已失效。';
@@ -118,7 +158,7 @@ async function run(work){
   if(busy)return;
   busy=true;render();
   try{await work();}catch(error){
-    if(error.status===409)$('confirm').checked=false;
+    if(error.status===409){$('confirm').checked=false;clearPromotion();}
     status(explain(error));
   }
   finally{busy=false;render();}
@@ -181,6 +221,18 @@ $('restore').addEventListener('click',()=>void run(async()=>{
   clearSelection();
   await refresh();
   status('還原成功。新版本：'+result.rev+'。');
+}));
+approve.addEventListener('change',render);
+undo.addEventListener('click',()=>void run(async()=>{
+  if(!promotion||!approve.checked||pending.length)return;
+  approve.checked=false;
+  const result=await request('local-promotion-backup','POST',{
+    run:promotion.run,backup:promotion.backup,rev:current.sourceRev,
+    wid:'undo-'+crypto.randomUUID(),confirmReplace:true
+  });
+  clearSelection();
+  await refresh();
+  status('已撤銷轉職並保留撤銷前的存檔。新版本：'+result.rev+'。');
 }));
 $('pending-run').addEventListener('change',()=>{$('confirm-cancel').checked=false;render();});
 $('confirm-cancel').addEventListener('change',render);

@@ -57,7 +57,7 @@ const profileReply = p => ({id:1,name:p.name,rev:p.rev,doc:p.doc,recovery:'decli
 function credentials(b) {
   if(typeof b.name!=='string'||! /^[\p{L}\p{N}_]{3,16}$/u.test(b.name)||typeof b.password!=='string'||b.password.length<8||b.password.length>128) fail(400,'bad');
 }
-export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, storyLifecycle, environmentSnapshot, validateDocument}={}) {
+export async function createLocalApi({store, name, migrateDocument, nativeOperation, runLifecycle, storyLifecycle, promotionRecovery=false, environmentSnapshot, validateDocument}={}) {
   if(validateDocument!==undefined&&typeof validateDocument!=='function')throw new TypeError('Invalid document validator');
   if(runLifecycle!==undefined&&(!object(runLifecycle)||typeof runLifecycle.open!=='function'||typeof runLifecycle.settle!=='function'))throw new TypeError('Invalid run lifecycle adapter');
   if(storyLifecycle!==undefined&&(!runLifecycle||!validateDocument||typeof storyLifecycle?.open!=='function'||typeof storyLifecycle.settle!=='function'))
@@ -342,7 +342,9 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
       }
       return backup(old.rev,old.doc);
     }
-    const promotion=storyLifecycle&&action==='local-promotion-backup';
+    // The standalone manager can recover a locally journaled promotion
+    // without enabling any story run or accepting new castle settlements.
+    const promotion=(storyLifecycle||promotionRecovery===true)&&action==='local-promotion-backup';
     if(promotion&&method==='GET'){
       const old=await authorized((await store.read(PROFILE))?.value,token);
       if(!old.promotionBackup)fail(404,'noBackup');

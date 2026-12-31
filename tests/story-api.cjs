@@ -3,8 +3,15 @@ module.exports=async function storyApi({page,run,cases,project}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
   await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
-  for(const [i,mode] of [[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
+  const wizard=cases.findIndex(c=>c.promotion==='wizard');
+  const skills=['meteor_storm','frost_nova','jupitel_thunder'];
+  for(const [i,mode,branch] of [...skills.map((_,i)=>[wizard,'wizard',i]),[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
+    if(mode==='wizard'){
+      const [c]=JSON.parse(before['characters.v1']);
+      c.talents={'mage.1.coldbolt_bolts':1};
+      before['characters.v1']=JSON.stringify([c]);
+    }
     if(mode==='castle'){
       const [c]=JSON.parse(before['characters.v1']);
       c.pet='poring';
@@ -88,7 +95,7 @@ module.exports=async function storyApi({page,run,cases,project}){
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss'&&mode!=='sharedLoss',bossDefeated:true,
       time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
-    await page.evaluate(async({doc,job,mode,stage,before,promotion})=>{
+    await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,skill})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
@@ -204,6 +211,28 @@ module.exports=async function storyApi({page,run,cases,project}){
         }
         if(mode==='loss')check(reply.unfinishedStory.stage===stage&&reply.doc&&items.length===0&&!c.stagesCleared.includes(stage),'loss repair');
         else check(c.job===job&&items.length===1&&JSON.parse(after['account.v1']).inventory.filter(x=>x.uid===items[0].uid).length===1,'grant');
+        if(mode==='wizard'){
+          const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
+          check(c.job==='wizard'&&c.jobLevel===1&&retained(c),'wizard promotion');
+          await send('local-run-cancel',{key:'regular-run',confirmCancel:true});
+          const build=spec=>({...c,spec,talents:{...c.talents,['wizard.'+branch+'.s1']:1}});
+          const learn=spec=>({wid:'wizard-learn',rev:1,patch:{'characters.v1':JSON.stringify([build(spec)])}});
+          const snapshot=await read();
+          await send('save',learn((branch+1)%3),400);
+          check((await read()).revision===snapshot.revision,'wrong specialization persisted');
+          check((await send('save',learn(branch))).rev===2,'learn wizard skill');
+          await t.restart();
+          await send('login',t.credentials);
+          const reloaded=await send('save');
+          check(reloaded.rev===2&&reloaded.doc['account.v1']===after['account.v1']&&
+            reloaded.doc['characters.v1']===learn(branch).patch['characters.v1'],'wizard reload');
+          const ready=await read();
+          const result=await runNativeWorker({doc:reloaded.doc,char:c.id,branch,skill},
+            {workerUrl:'/wizard-combat.mjs'});
+          check(result.skill===skill&&result.casts>0&&result.damage>0,'wizard combat '+skill);
+          check((await read()).revision===ready.revision,'combat probe wrote save');
+          return;
+        }
         const action='local-promotion-backup';
         if(mode!=='castle'&&mode!=='prior'){
           await send(action,undefined,404);
@@ -275,6 +304,6 @@ module.exports=async function storyApi({page,run,cases,project}){
           bag.some(item=>item.uid===grants[0].settleReply.storyItems[0].uid),'duplicate retry loot');
         check(!(await send('run',{...open,key:'after-retry'})).storyOffers.length,'reward offered again');
       }finally{t.close();delete window.storyTest}
-    },{doc,job,mode,stage,before,promotion});
+    },{doc,job,mode,stage,before,promotion,branch,skill:skills[branch]});
   }
 };

@@ -123,6 +123,21 @@ the document are preserved verbatim. No validation runs on ordinary gameplay
 loads or exports through this utility. The regression runner exercises browser
 downloads and file input at a simulated repository subpath with synthetic data.
 
+### Castle recovery
+
+The manager opts into `promotionRecovery` independently of the story
+adapter. Only a local castle settlement can create a promotion snapshot.
+A portable JSON import cannot create that journal. The recovery panel
+appears only for the immediately preceding revision with one changed job
+and the same roster. Close other tabs before login. Review the character,
+job change and revision, then confirm separately from JSON import.
+An open run blocks recovery, even if it starts after confirmation.
+
+The transaction restores the full pre-castle document and releases that
+run's reward. It replaces the previous restore snapshot with the promoted
+document. Export the older snapshot first if needed. The manager cannot
+start story runs. Castle gameplay remains disabled on Pages.
+
 ## Opt-in run lifecycle journal
 
 The original backend's `standalone.py` separates opening a run (lines 414–461),

@@ -291,6 +291,63 @@ async function backupManagerTest(browser,origin){
     assert.deepEqual((await readDownload('#export-current')).doc,candidate);
     assert.deepEqual((await readDownload('#export-previous')).doc,original);
     checked('confirmed replacement preserves unknown jobs, skill data, original formatting and exact rollback');
+    const undo=page.locator('#undo-promotion'),approve=page.locator('#confirm-promotion');
+    assert.ok(await undo.isHidden());
+    const refresh=async()=>{
+      await page.locator('#refresh').click();
+      await waitStatus('已重新讀取存檔。');
+      await page.locator('#refresh:enabled').waitFor();
+    };
+    const promoted={...original,'future.v4':'{ "opaque": 1 }'};
+    const initial={...promoted,'characters.v1':JSON.stringify([{...roster[0],job:'swordsman',jobLevel:50},roster[1]])};
+    const peer=await context.newPage();
+    await peer.goto(origin+'/coffee-surviors/offline-api/backup-manager.html');
+    await peer.evaluate(async({initial,promoted,format})=>{
+      const {openLocalStore}=await import('./local-store.mjs');
+      const store=await openLocalStore(),record=await store.read('local-profile');
+      const old=record.value,rev=old.rev+1,run=crypto.randomUUID(),wid='castle-receipt';
+      const entry={id:run,state:'done',key:'castle-test',context:{
+        kind:'story-v1',stage:'prt_castle',character_id:'a',rev}};
+      await store.write('local-profile',record.revision,{...old,doc:promoted,rev:rev+1,
+        receipts:[...old.receipts,{id:wid,signature:'fixture'}],runs:[...old.runs,entry],
+        promotionBackup:{run,wid,snapshot:{format,sourceRev:rev,doc:initial}}});
+      store.close();
+    },{initial,promoted,format:exported.format});
+    await refresh();
+    assert.match(await page.locator('#promotion-review').innerText(),/<b>甲<\/b>（騎士 → 劍士）/);
+    assert.equal(await page.locator('#promotion-review b').count(),0);
+    assert.ok(await undo.isDisabled());
+    await approve.check();
+    await refresh();
+    assert.ok(!await approve.isChecked()&&await undo.isDisabled());
+    checked('only a recent promotion displays a literal character name and requires fresh approval');
+    await approve.check();
+    const racing=await peer.evaluate(async()=>{
+      const {openLocalStore}=await import('./local-store.mjs');
+      const store=await openLocalStore(),record=await store.read('local-profile');
+      const runs=[...record.value.runs,{id:crypto.randomUUID(),key:'other-battle',state:'open'}];
+      const result=await store.write('local-profile',record.revision,{...record.value,runs});
+      store.close();
+      return result;
+    });
+    await undo.click();await waitStatus('版本已變更');
+    assert.deepEqual(await peer.evaluate(async()=>{
+      const {openLocalStore}=await import('./local-store.mjs');
+      const store=await openLocalStore(),record=await store.read('local-profile');
+      store.close();return record;
+    }),racing);
+    await peer.close();
+    await refresh();
+    assert.ok(await approve.isDisabled()&&await undo.isDisabled());
+    checked('a second tab opening a battle blocks promotion recovery without rotating either snapshot');
+    await page.locator('#pending-run').selectOption('other-battle');
+    await page.locator('#confirm-cancel').check();
+    await page.locator('#cancel-run').click();await waitStatus('未完成流程已取消');
+    await approve.check();await undo.click();await waitStatus('已撤銷轉職');
+    assert.ok(await undo.isHidden());
+    assert.deepEqual((await readDownload('#export-current')).doc,initial);
+    assert.deepEqual((await readDownload('#export-previous')).doc,promoted);
+    checked('explicit promotion recovery retains both whole documents and cannot be repeated');
     await page.locator('#sign-out').click();await waitStatus('已登出');assert.equal(await page.locator('#manager').isHidden(),true);checked('logout hides document controls');
     assert.ok(network.every(url=>url.startsWith(origin+'/coffee-surviors/offline-api/')||url===origin+'/favicon.ico'||url.startsWith('blob:')));checked('manager uses no remote or HTTP API requests');
     console.log('backup-manager: '+JSON.stringify({passed:checks.length,checks},null,2));

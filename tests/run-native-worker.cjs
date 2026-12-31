@@ -26,6 +26,11 @@ async function main(){
      res.end("import '/client/offline-api/native-worker.mjs'; Math.random=()=>"+random+";");
      return;
    }
+   if(url.pathname==='/wizard-combat.mjs'){
+     res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
+     fs.createReadStream(path.join(__dirname,'wizard-combat.mjs')).pipe(res);
+     return;
+   }
    if(url.pathname==='/qa-story.mjs'){
      res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});
      res.end(`
@@ -142,6 +147,7 @@ async function main(){
    await page.evaluate(require('./promotion-recovery.cjs'));
    checks.push('castle backup rotation survives failed writes and concurrent restores across two connections');
    await require('./story-journal.cjs')({page,run,root});
+   checks.push('wizard castle settlement, talent save, relogin and skill-specific damage in all three branches');
    checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
    checks.push('authenticated story saves bind run and session, preserve ordinary runs and reject duplicate or racing writes');
    // Start from the original castle settlement, then exercise all 42
