@@ -28,13 +28,15 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
     if(!weapon)throw Error('missing weapon '+skill);
     if(checkChoiceWith){
       if(!game.loadout.learned.includes(checkChoiceWith))throw Error('lost starting skill '+checkChoiceWith);
-      self.postMessage({ok:true,result:{chosen:weapon.id}});
-      return;
     }
     const buffKeys={
       spear_quicken:['haste','crit'],drum_battlefield:['damage','armor'],
       impositio:['damage'],fury:['crit','haste'],cloaking:['speed','damage'],
-      weapon_perfection:['damage'],kaahi:['kaahi']
+      weapon_perfection:['damage'],kaahi:['kaahi'],
+      auto_guard:['autoguard'],siegfried:['reduction'],safety_wall:['safetywall'],
+      magnificat:['haste'],chemical_protection:['reduction','armor'],
+      union:['damage','haste','speed'],kaizel:['kaizel'],kaupe:['kaupe'],
+      abracadabra:['damage'] // fixed seed, one outcome
     }[skill];
     let effect=false;
     if(skill==='potion_pitcher')game.hp=game.stats.maxHp*.1;
@@ -46,6 +48,12 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       const hp=game.hp,casts=weapon.casts;
       game.tick(1/60);
       if(!Number.isFinite(game.hp))throw Error('invalid HP '+skill);
+      // Media-free worker exercises missing STR animations after relogin.
+      if(weapon.casts){
+        if(skill==='detecting')effect ||= game.enemies.some(e=>e.markUntil>game.time);
+        if(skill==='sandman')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
+        if(skill==='lokis_veil')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0&&e.blindUntil>game.time);
+      }
       if(weapon.casts>casts){
         if(buffKeys)effect ||= buffKeys.every(key=>game.buffs.get(key)?.skill===skill&&game.buffValue(key)>0);
         if(skill==='lullaby')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
@@ -60,13 +68,13 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       game.god=false;
       game.hurtPlayer(1,attacker,true);
       effect=attacker.hp<hp;
-    }else if(!buffKeys&&!['lullaby','divest_weapon','potion_pitcher'].includes(skill)){
+    }else if(!buffKeys&&!['lullaby','divest_weapon','potion_pitcher','detecting','sandman','lokis_veil'].includes(skill)){
       const damage=[...(game.dmgLog.get(skill)??[])].reduce((sum,[,value])=>sum+value,0);
       effect=Number.isFinite(damage)&&damage>0;
     }
     if(!(game.time>=14.99)||!effect||!(weapon.casts>0||skill==='auto_counter'))
       throw Error('missing combat effect '+skill+' casts='+weapon.casts);
-    self.postMessage({ok:true,result:{skill,verified:true}});
+    self.postMessage({ok:true,result:{skill,chosen:weapon.id,verified:true}});
   }catch(error){self.postMessage({ok:false,error:error.message})}
   finally{game?.destroy()}
 };

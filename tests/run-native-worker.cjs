@@ -147,7 +147,7 @@ async function main(){
    await page.evaluate(require('./promotion-recovery.cjs'));
    checks.push('castle backup rotation survives failed writes and concurrent restores across two connections');
    await require('./story-journal.cjs')({page,run,root});
-   checks.push('14 castle promotions, 42 starting skill effects, second skill gates, relogins, choices and upgrade prerequisites');
+   checks.push('14 castle promotions, 42 starting and 42 follow-up skill effects without media, gates, relogins, choices and upgrade prerequisites');
    checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
    checks.push('authenticated story saves bind run and session, preserve ordinary runs and reject duplicate or racing writes');
    // Start from the original castle settlement, then exercise all 42

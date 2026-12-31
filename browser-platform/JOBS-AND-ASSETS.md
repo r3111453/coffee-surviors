@@ -205,3 +205,8 @@
 | alchemist | demonstration (am_demonstration, 653fbc95e0a2) | summon_flora (am_cannibalize, a74b8e87b3b3) | chemical_protection (am_cp_armor, c1a0bebf4bfc) |
 | star_gladiator | solar_burst (sj_solarburst, 9234d9509fd5) | new_moon_kick (sj_newmoonkick, a3299884a207) | union (sg_fusion, 684980a8dd32) |
 | soul_linker | estin (sl_stin, 5c2a4a9528d0) | kaizel (sl_kaizel, f263d8ccb820) | kaupe (sl_kaupe, 6711916430bc) |
+
+## 2026-12-31 — 二轉缺少 STR 特效時的戰鬥（基準 538c6a3）
+
+- 在沒有 STR 與特效貼圖資料的固定種子模擬中，42 招專精第二招有 5 招因 addFx 讀取 null.view 中止。十字軍 grand_cross、auto_guard，祭司 safety_wall，拳聖 union，悟靈士 kaizel。修正後用相同條件重跑，42 招皆通過。另以原有特效資料跑 42 招皆通過。
+- 玩家端及模擬端只略過未建立的特效，不修改技能、裝備、收益或存檔。測試確認傷害或增益等效果，沒有驗證所有動畫畫面或任意檔案損壞。沿用原有素材，無新增及授權變更。城堡入口仍關閉，三、四轉尚未實作。

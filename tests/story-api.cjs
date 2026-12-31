@@ -282,9 +282,11 @@ module.exports=async function storyApi({page,run,cases,project}){
           const loaded=await send('save');
           check(loaded.rev===3&&loaded.doc['characters.v1']===unlocked.patch['characters.v1']&&
             loaded.doc['account.v1']===after['account.v1'],'lost second skill '+second);
+          const beforeCombat=await read();
           const observed=await runNativeWorker({doc:loaded.doc,char:c.id,job,branch,talent:target,skill:second,
             checkChoiceWith:skill},{workerUrl:'/wizard-combat.mjs'});
-          check(observed.chosen===second,'second skill choice '+second);
+          check(observed.chosen===second&&observed.verified,'second skill combat '+second);
+          check((await read()).revision===beforeCombat.revision,'second combat probe wrote save');
           const twenty={...fifteen,[d]:5,...extra};
           for(const [index,upgrade] of upgrades.entries())
             await reject(submit('missing-'+index,3,{...twenty,[upgrade]:1}));
