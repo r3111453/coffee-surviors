@@ -9,6 +9,8 @@ const {chromium}=require('playwright');
 const full=process.argv[2]==='--pages';
 const root=path.resolve(full?process.argv[3]:path.resolve(__dirname,'../client'));
 if(full&&!process.argv[3])throw Error('Staged Pages path required');
+const story=process.argv.find(arg=>arg.startsWith('--story='))?.slice(8);
+if(story&&(!full||process.argv.includes('--legacy-hair')))throw Error('Use a staged build and a separate story fixture');
 const legacy=process.argv.includes('--legacy-hair');
 if(legacy&&!full)throw Error('Legacy appearance needs staged Pages');
 const prefix='/coffee-surviors/';
@@ -166,9 +168,10 @@ async function main(){
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
-   const fixture=legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))
-     .find(row=>row.job==='knight'&&row.gender==='f').before:null;
-   const initialSession=await page.evaluate(async fixture=>{
+   const ending=story?await require('./story-ending.cjs').prepare(page,root,story):null;
+   const fixture=ending?.fixture??(legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))
+     .find(row=>row.job==='knight'&&row.gender==='f').before:null);
+   const initialSession=await page.evaluate(async ({fixture,legacy})=>{
      const {enableOfflineApiPreview}=await import('./offline-api/offline-bootstrap.mjs');
      await enableOfflineApiPreview({nativeWorker:true,regularRuns:true});
      const response=await fetch('./api/register',{method:'POST',headers:{'content-type':'application/json'},
@@ -180,13 +183,14 @@ async function main(){
        const {value,revision}=await store.read('local-profile');
        if(fixture){
          const [c]=JSON.parse(fixture['characters.v1']);
-         c.look.hair=0;
+         if(!c.look)throw Error("Missing fixture appearance");
+         if(legacy)c.look.hair=0;
          value.doc={...fixture,'characters.v1':JSON.stringify([c])};
          await store.write('local-profile',revision,value);
        }
        return value.session;
      }finally{store.close();}
-   },fixture);
+   },{fixture,legacy});
    mark('disposable profile created');
    await page.goto(origin+prefix+(full?'':entry),{waitUntil:'domcontentloaded',timeout:30000});
    if(full)await page.waitForURL(origin+prefix+entry,{timeout:15000});
@@ -233,6 +237,11 @@ async function main(){
    }
    await page.locator('#charselect').waitFor({state:'visible',timeout:40000});
    mark(full?'original character selection visible in staged Pages build':'original character selection visible without serving media');
+   if(ending){
+     await ending.play();
+     assert.deepEqual(report.errors,[]);
+     return;
+   }
    if(!legacy){
      await clickControl('#btn-create');
      await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
