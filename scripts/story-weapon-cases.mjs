@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createStoryJournal,preflightShipWeapons} from '../browser-platform/story-run.mjs';
+import {createStoryJournal,preflightShipWeapons,recoverShipWeapons} from '../browser-platform/story-run.mjs';
 
 export function checkStoryWeapons({fixtures,nativeTransaction,finish,jobs,rules}){
   const journal=createStoryJournal({nativeTransaction,jobs,rules,jobRules:{}});
@@ -120,6 +120,44 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
       uid:bag(row.value.doc).at(-1).uid}]);
     assert.deepEqual(await attempt(),{rev:3,count:0});
     const saved=structuredClone(row);
+    // Use a synthetic session, then restore the untouched test branch for
+    // the ordinary settlement checks below.
+    const token=crypto.randomUUID();
+    row.value.session=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('hex');
+    const granted=structuredClone(row);
+    const recover=(action,opts={})=>recoverShipWeapons({store,revision:row.revision,
+      token,action,confirmReplace:true,...opts});
+    for(const change of [p=>p.rev++,p=>p.runs.push({state:'open'}),
+      p=>p.doc.extra='true',p=>p.shipBackfillV1.snapshot.doc.extra='true',
+      p=>p.shipBackfillV1.claims[0].uid+='x',p=>delete p.shipBackfillV1.digest]){
+      row=structuredClone(granted);
+      change(row.value);
+      const prior=structuredClone(row);
+      await assert.rejects(recover('undo'),/invalidStoryRun/);
+      assert.deepEqual(row,prior);
+    }
+    row=structuredClone(granted);
+    assert.deepEqual(await recover('undo'),{rev:4});
+    assert.deepEqual(row.value.doc,original);
+    assert.deepEqual(row.value.shipBackfillV1.undone.doc,granted.value.doc);
+    const undone=structuredClone(row);
+    await assert.rejects(attempt(),/invalidStoryRun/);
+    await assert.rejects(recover('undo'),/invalidStoryRun/);
+    assert.deepEqual(row,undone);
+    row.value.shipBackfillV1.undone.doc.extra='true';
+    await assert.rejects(recover('redo'),/invalidStoryRun/);
+    row=structuredClone(undone);
+    row.value.doc.extra='true';
+    await assert.rejects(recover('redo'),/invalidStoryRun/);
+    row=structuredClone(undone);
+    assert.deepEqual(await recover('redo'),{rev:5});
+    assert.deepEqual(row.value.doc,granted.value.doc);
+    assert.deepEqual(row.value.future,{keep:true});
+    assert.deepEqual(await attempt(),{rev:5,count:0});
+    await assert.rejects(recover('undo'),/invalidStoryRun/);
+    await assert.rejects(recover('redo'),/invalidStoryRun/);
+    assert.equal(row.revision,7);
+    row=structuredClone(saved);
     const chars=JSON.parse(row.value.doc['characters.v1']);
     chars[1].storyWeaponIds=[weapon.itemId+1];
     row.value.doc['characters.v1']=JSON.stringify(chars);
@@ -153,6 +191,7 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
     assert.deepEqual(bag(load(next.doc)),bag(next.doc));
     count++;
   }
+  console.log('PASS: '+count+' exact ship undos and redos with stale, altered and replay checks');
   console.log('PASS: '+ambiguous+' ambiguous ship markers and '+invalidGear+' malformed grants rejected');
   console.log('PASS: '+count+' backed-up legacy idle ship grants isolated from active story rewards');
 }

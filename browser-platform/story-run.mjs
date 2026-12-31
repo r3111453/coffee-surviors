@@ -377,6 +377,44 @@ export async function preflightShipWeapons({store,revision,execute}){
   check(same(next,{...doc,'characters.v1':next['characters.v1'],'account.v1':next['account.v1']}));
   check(same(await load(next),next));
   const snapshot={format:'browser-platform-local-save-v1',sourceRev:rev,doc};
-  await store.write('local-profile',revision,{...profile,rev:rev+1,doc:next,shipBackfillV1:{snapshot,claims}});
+  const digest=await shipDigest(snapshot,claims,next);
+  await store.write('local-profile',revision,{...profile,rev:rev+1,doc:next,shipBackfillV1:{snapshot,claims,digest}});
   return {rev:rev+1,count:claims.length};
+}
+
+// Bind both documents and the exact batch to the same recovery slot.
+// This detects accidental drift, not malicious edits to local storage.
+async function sha256(text){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+}
+const shipDigest=(snapshot,claims,after)=>sha256(JSON.stringify([snapshot,claims,after]));
+
+// Isolated host operation only. Never send the session, backup or ledger to
+// a worker. Allow one immediate undo and one exact redo, never a new roll.
+export async function recoverShipWeapons({store,revision,token,action,confirmReplace}){
+  check(confirmReplace===true&&(action==='undo'||action==='redo'));
+  check(typeof token==='string'&&token.length>0&&token.length<=128);
+  const row=await store.read('local-profile');
+  check(row&&row.revision===revision&&row.value.session===await sha256(token));
+  const {value:profile}=row;
+  const {rev,doc,runs=[],shipBackfillV1:slot}=profile;
+  check(Number.isSafeInteger(rev)&&rev>=1&&rev<Number.MAX_SAFE_INTEGER);
+  check(runs.every(r=>r.state==='done'||r.state==='cancelled'));
+  const undo=action==='undo';
+  const {snapshot,claims,digest}=slot??{};
+  check(snapshot?.format==='browser-platform-local-save-v1'&&
+    Number.isSafeInteger(snapshot.sourceRev)&&snapshot.sourceRev>=0&&
+    rev===snapshot.sourceRev+(undo?1:2)&&Array.isArray(claims)&&claims.length>0);
+  if(undo)check(!Object.hasOwn(slot,'undone'));
+  else check(slot.undone?.sourceRev===rev-1&&same(doc,snapshot.doc));
+  const after=undo?doc:slot.undone.doc;
+  check(digest===await shipDigest(snapshot,claims,after));
+  // Keep the receipt during undo so preflight cannot pay again. The redo
+  // uses the exact prior inventory, including UIDs, affixes and extensions.
+  const ledger=undo?{...slot,undone:{sourceRev:rev,doc}}:{...slot,redoneAt:rev+1};
+  if(!undo)delete ledger.undone;
+  await store.write('local-profile',revision,{...profile,rev:rev+1,
+    doc:undo?snapshot.doc:after,shipBackfillV1:ledger});
+  return {rev:rev+1};
 }

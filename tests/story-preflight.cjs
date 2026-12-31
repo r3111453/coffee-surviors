@@ -84,6 +84,66 @@ module.exports=async function checkPreflight(page,{before,char}){
         return result;
       });
       check((await read()).revision===10&&equal((await read()).value,profile),'partial batch written');
+
+      // Exercise recovery with actual local sessions and an independent
+      // connection. Only fixture setup bypasses character creation.
+      const {createLocalApi}=await import('/browser-platform/local-api.mjs');
+      const {recoverShipWeapons}=await import('/browser-platform/story-run.mjs');
+      const dbName='ship-recovery-'+crypto.randomUUID();
+      const db=await openLocalStore({name:dbName});
+      const peer=await openLocalStore({name:dbName});
+      const api=await createLocalApi({store:peer});
+      try{
+        const credentials={name:'shipQA',password:crypto.randomUUID()};
+        const session=async action=>{
+          const res=await api.handle(new Request(location.origin,{method:'POST',
+            body:JSON.stringify(credentials)}),action);
+          check(res.ok,'local login');
+          return (await res.json()).token;
+        };
+        const stale=await session('register');
+        const init=await db.read(key);
+        await db.write(key,init.revision,{...init.value,doc,future:7,restoreBackup:{keep:1}});
+        await preflightShipWeapons({store:db,revision:(await db.read(key)).revision,execute});
+        const token=await session('login');
+        const granted=await peer.read(key);
+        const recover=(action,opts={})=>recoverShipWeapons({store:db,revision:granted.revision,
+          token,confirmReplace:true,action,...opts});
+        const denied=async(promise,reason='invalidStoryRun')=>{
+          try{await promise}catch(e){
+            if(e.message===reason||e.name===reason)return;
+            throw e;
+          }
+          throw Error('unexpected recovery');
+        };
+        for(const opts of [{token:stale},{token:''},{confirmReplace:false},{revision:1}])
+          await denied(recover('undo',opts));
+        await denied(recover('redo'));
+        await denied(recover('undo',{store:{...db,write:async()=>{
+          throw new DOMException('full','QuotaExceededError');
+        }}}),'QuotaExceededError');
+        check(equal(await peer.read(key),granted),'failed recovery wrote data');
+        await denied(recover('undo',{store:{...db,write:async(...args)=>{
+          await peer.write(key,granted.revision,{...granted.value,future:8});
+          return db.write(...args);
+        }}}),'RevisionConflict');
+        const latest=await peer.read(key);
+        check(latest.value.future===8&&equal(latest.value.doc,granted.value.doc),'lost peer update');
+        await recover('undo',{revision:latest.revision});
+        const undone=await peer.read(key);
+        check(undone.value.rev===2&&equal(undone.value.doc,doc),'undo drift');
+        await denied(recover('undo',{revision:undone.revision}));
+        db.close();
+        const reopened=await openLocalStore({name:dbName});
+        try{
+          await recover('redo',{store:reopened,revision:undone.revision});
+          const final=await peer.read(key);
+          check(final.value.rev===3&&equal(final.value.doc,granted.value.doc),'rerolled grant');
+          check(final.value.restoreBackup.keep===1&&final.value.future===8,'lost metadata');
+          check(equal(await preflightShipWeapons({store:reopened,revision:final.revision,execute}),
+            {rev:3,count:0}),'reissued grant');
+        }finally{reopened.close()}
+      }finally{db.close();api.close();indexedDB.deleteDatabase(dbName)}
     }finally{
       store.close();other.close();indexedDB.deleteDatabase(name);
     }
