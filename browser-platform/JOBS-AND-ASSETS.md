@@ -182,3 +182,26 @@
 | 鍊金術師 | acid_terror (am_acidterror) | call_homunculus (am_callhomun) | potion_pitcher (am_potionpitcher) |
 | 拳聖 | warmth_sun (sg_sun_warm) | full_moon_kick (sj_fullmoonkick) | falling_star (sj_fallingstar) |
 | 悟靈士 | esma (sl_sma) | estun (sl_stun) | kaahi (sl_kaahi) |
+
+## 2026-12-31 二轉各專精第二招（基準 6856469）
+
+- 14 職共 42 招。下表為技能 ID、原有 client/assets/icons/ 內 PNG 檔名（省略副檔名）與 SHA-256 前 12 碼。逐張從 Pages 下載解碼，位元組與倉庫相同，大小及完整雜湊符合線上 sw.js。沿用既有來源與授權紀錄，沒有新增素材、造型或動畫。
+- scripts/test-second-skill-effects.mjs 使用原版初始裝備及特效資料，固定種子，各模擬 15 秒。30 招核對該技能正傷害，9 招核對增益來源與數值（含隨機技能的一種結果），另測標記、睡眠及致盲弱化。未涵蓋所有隨機結果、精確平衡或畫面呈現。
+- 城堡入口仍關閉，三、四轉未實作。沒有改動技能、獎勵或玩家資料。
+
+| 二轉 | 專精 0 | 專精 1 | 專精 2 |
+| --- | --- | --- | --- |
+| knight | charge_attack (kn_chargeatk, 0e96db36a943) | spear_boomerang (kn_spearboomerang, 4264bfc749b7) | bowling_bash (kn_bowlingbash, 901c2916010a) |
+| crusader | shield_charge (cr_shieldcharge, d441a9bfc2b8) | grand_cross (cr_grandcross, a842caebc47e) | auto_guard (cr_autoguard, 2b33ca271fc1) |
+| wizard | fire_pillar (wz_firepillar, 30a69db9f7cf) | storm_gust (wz_stormgust, fc0877147492) | lord_of_vermilion (wz_vermilion, a09e73eda2d9) |
+| sage | deluge (sa_deluge, c6d4a57bba01) | heavens_drive (wz_heavendrive, e412ce5cd60a) | abracadabra (sa_abracadabra, 85ef538ebf2f) |
+| hunter | detecting (ht_detecting, 1ffd063f3ce8) | sandman (ht_sandman, 0a2655550ad1) | phantasmic_arrow (ht_phantasmic, 3d1a15dd3eb6) |
+| bard | dissonance (ba_dissonance, eeb0bc093f7f) | lokis_veil (bd_rokisweil, 4b44035cb845) | siegfried (bd_siegfried, 26a625eb95c3) |
+| priest | safety_wall (pr_safetywall, a8cf7f4c6ca1) | magnus_exorcismus (pr_magnus, bc199a106188) | magnificat (pr_magnificat, 8f5ed7380a85) |
+| monk | finger_offensive (mo_fingeroffensive, 30b47d79691a) | combo_finish (mo_combofinish, 4b652376b0d1) | asura_strike (mo_extremityfist, edde1c1f71fe) |
+| assassin | grimtooth (as_grimtooth, 18851c4ce059) | venom_dust (as_venomdust, a19161fa32d6) | venom_knife (as_venomknife, b21c3f59a099) |
+| rogue | raid (rg_raid, ebbfd27be286) | intimidate (rg_intimidate, 4bbdc0fb88e3) | graffiti (rg_graffiti, 843b3a926709) |
+| blacksmith | axe_boomerang (nc_axeboomerang, 13977b6a4879) | rush_quake (mt_rush_quake, f9f67825ec5c) | ore_discovery (bs_findingore, 1fc4d79011a5) |
+| alchemist | demonstration (am_demonstration, 653fbc95e0a2) | summon_flora (am_cannibalize, a74b8e87b3b3) | chemical_protection (am_cp_armor, c1a0bebf4bfc) |
+| star_gladiator | solar_burst (sj_solarburst, 9234d9509fd5) | new_moon_kick (sj_newmoonkick, a3299884a207) | union (sg_fusion, 684980a8dd32) |
+| soul_linker | estin (sl_stin, 5c2a4a9528d0) | kaizel (sl_kaizel, f263d8ccb820) | kaupe (sl_kaupe, 6711916430bc) |

@@ -15,11 +15,23 @@ module.exports=async function storyApi({page,run,cases,project}){
       if(options.length!==1)throw Error('check starting skills '+id+'/'+branch);
       const [[talent,{learn:skill}]]=options;
       if(id==='wizard'&&skill!==['meteor_storm','frost_nova','jupitel_thunder'][branch])throw Error('wizard skill mismatch');
-      return [i,'combat',branch,talent,skill];
+      const tree=Object.entries(nodes).filter(([,n])=>n.job===id&&n.branch===branch);
+      const second=tree.filter(([,n])=>n.learn&&n.points===15);
+      const passives=tree.filter(([,n])=>n.col===2&&n.points<15).sort((a,b)=>a[1].points-b[1].points);
+      if(second.length!==1||passives.length!==3||passives.some(([,n])=>n.maxRank!==5))
+        throw Error('check second skill progression '+id+'/'+branch);
+      const [[target,node]]=second;
+      const children=(parent,points)=>tree.filter(([,n])=>n.points===points&&n.requires.some(r=>r.id===parent));
+      const [[first,rank]]=children(talent,5);
+      const [[follow]]=children(first,15);
+      const upgrades=children(target,20).map(([key])=>key);
+      if(upgrades.length!==2)throw Error('check skill paths '+target);
+      return [i,'combat',branch,talent,skill,{target,learn:node.learn,upgrades,
+        passives:passives.map(([key])=>key),extra:{[first]:rank.maxRank,[follow]:4-rank.maxRank}}];
     });
   });
   if(combat.length!==42)throw Error('check second job coverage');
-  for(const [i,mode,branch,talent,skill] of [...combat,[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
+  for(const [i,mode,branch,talent,skill,advanced] of [...combat,[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
     if(mode==='combat'){
       const [c]=JSON.parse(before['characters.v1']);
@@ -109,7 +121,7 @@ module.exports=async function storyApi({page,run,cases,project}){
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss'&&mode!=='sharedLoss',bossDefeated:true,
       time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
-    await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,talent,skill})=>{
+    await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,talent,skill,advanced})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
@@ -245,6 +257,39 @@ module.exports=async function storyApi({page,run,cases,project}){
             {workerUrl:'/wizard-combat.mjs'});
           check(result.skill===skill&&result.verified,'combat '+skill);
           check((await read()).revision===ready.revision,'combat probe wrote save');
+
+          // Seed only the disposable fixture's Job level. All talent changes
+          // below must pass the same API validation as an ordinary player save.
+          const {target,learn:second,passives:[a,b,d],extra,upgrades}=advanced;
+          const veteran={...build(branch),jobLevel:21};
+          const patch=talents=>({'characters.v1':JSON.stringify([{...veteran,talents:{...veteran.talents,...talents}}])});
+          await store.write('local-profile',ready.revision,{...ready.value,doc:{...reloaded.doc,...patch({})}});
+          await t.restart();
+          await send('login',t.credentials);
+          const submit=(wid,rev,ranks)=>({wid:'advanced-'+wid,rev,patch:patch(ranks)});
+          const reject=async request=>{
+            const previous=await read();
+            check((await send('save',request,400)).field==='character.rules','wrong rejection '+request.wid);
+            check((await read()).revision===previous.revision,'invalid talent persisted '+request.wid);
+          };
+          // One inherited point must not count towards the 15-point gate.
+          const fifteen={[a]:5,[b]:5,[d]:4};
+          await reject(submit('early',2,{...fifteen,[d]:3,[target]:1}));
+          const unlocked=submit('unlock',2,{...fifteen,[target]:1});
+          check((await send('save',unlocked)).rev===3,'unlock '+second);
+          await t.restart();
+          await send('login',t.credentials);
+          const loaded=await send('save');
+          check(loaded.rev===3&&loaded.doc['characters.v1']===unlocked.patch['characters.v1']&&
+            loaded.doc['account.v1']===after['account.v1'],'lost second skill '+second);
+          const observed=await runNativeWorker({doc:loaded.doc,char:c.id,job,branch,talent:target,skill:second,
+            checkChoiceWith:skill},{workerUrl:'/wizard-combat.mjs'});
+          check(observed.chosen===second,'second skill choice '+second);
+          const twenty={...fifteen,[d]:5,...extra};
+          for(const [index,upgrade] of upgrades.entries())
+            await reject(submit('missing-'+index,3,{...twenty,[upgrade]:1}));
+          const valid={...fifteen,...extra,[target]:1,[upgrades[0]]:1};
+          check((await send('save',submit('upgrade',3,valid))).rev===4,'upgrade '+second);
           return;
         }
         const action='local-promotion-backup';
@@ -318,6 +363,6 @@ module.exports=async function storyApi({page,run,cases,project}){
           bag.some(item=>item.uid===grants[0].settleReply.storyItems[0].uid),'duplicate retry loot');
         check(!(await send('run',{...open,key:'after-retry'})).storyOffers.length,'reward offered again');
       }finally{t.close();delete window.storyTest}
-    },{doc,job,mode,stage,before,promotion,branch,talent,skill});
+    },{doc,job,mode,stage,before,promotion,branch,talent,skill,advanced});
   }
 };

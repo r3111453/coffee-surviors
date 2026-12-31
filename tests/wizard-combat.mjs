@@ -6,7 +6,7 @@ import talents from '/client/offline-api/local-talents.mjs';
 import * as rules from '/client/build/soul_linker-JI7_ZzFw.js';
 
 configureTalents(talents);
-self.onmessage=({data:{doc,char,job,branch,talent,skill}})=>{
+self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
   let game;
   try{
     const node=rules.d[talent];
@@ -26,6 +26,11 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill}})=>{
     game.choose(choice);
     const weapon=game.weapons.find(w=>w.id===skill);
     if(!weapon)throw Error('missing weapon '+skill);
+    if(checkChoiceWith){
+      if(!game.loadout.learned.includes(checkChoiceWith))throw Error('lost starting skill '+checkChoiceWith);
+      self.postMessage({ok:true,result:{chosen:weapon.id}});
+      return;
+    }
     const buffKeys={
       spear_quicken:['haste','crit'],drum_battlefield:['damage','armor'],
       impositio:['damage'],fury:['crit','haste'],cloaking:['speed','damage'],
