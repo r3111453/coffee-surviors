@@ -3,13 +3,27 @@ module.exports=async function storyApi({page,run,cases,project}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
   await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
-  const wizard=cases.findIndex(c=>c.promotion==='wizard');
-  const skills=['meteor_storm','frost_nova','jupitel_thunder'];
-  for(const [i,mode,branch] of [...skills.map((_,i)=>[wizard,'wizard',i]),[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
+  const {jobs,nodes}=require('../admin/talents.json');
+  const inherited={swordsman:'0.tempered',mage:'1.coldbolt_bolts',archer:'0.owls_eye',
+    acolyte:'0.angelus',thief:'0.toxicology',merchant:'0.overcharge',taekwon:'0.mild_wind'};
+  const combat=jobs.filter(j=>j.rank===2).flatMap(({id,base})=>{
+    const i=cases.findIndex(c=>c.promotion===id);
+    if(i<0||!inherited[base])throw Error('missing castle fixture '+id);
+    return [0,1,2].map(branch=>{
+      const options=Object.entries(nodes).filter(([,n])=>n.job===id&&n.branch===branch&&
+        n.learn&&n.points===0&&!n.requires.length);
+      if(options.length!==1)throw Error('check starting skills '+id+'/'+branch);
+      const [[talent,{learn:skill}]]=options;
+      if(id==='wizard'&&skill!==['meteor_storm','frost_nova','jupitel_thunder'][branch])throw Error('wizard skill mismatch');
+      return [i,'combat',branch,talent,skill];
+    });
+  });
+  if(combat.length!==42)throw Error('check second job coverage');
+  for(const [i,mode,branch,talent,skill] of [...combat,[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
-    if(mode==='wizard'){
+    if(mode==='combat'){
       const [c]=JSON.parse(before['characters.v1']);
-      c.talents={'mage.1.coldbolt_bolts':1};
+      c.talents={[c.job+'.'+inherited[c.job]]:1};
       before['characters.v1']=JSON.stringify([c]);
     }
     if(mode==='castle'){
@@ -95,7 +109,7 @@ module.exports=async function storyApi({page,run,cases,project}){
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss'&&mode!=='sharedLoss',bossDefeated:true,
       time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
-    await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,skill})=>{
+    await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,talent,skill})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
       try{
@@ -211,25 +225,25 @@ module.exports=async function storyApi({page,run,cases,project}){
         }
         if(mode==='loss')check(reply.unfinishedStory.stage===stage&&reply.doc&&items.length===0&&!c.stagesCleared.includes(stage),'loss repair');
         else check(c.job===job&&items.length===1&&JSON.parse(after['account.v1']).inventory.filter(x=>x.uid===items[0].uid).length===1,'grant');
-        if(mode==='wizard'){
+        if(mode==='combat'){
           const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
-          check(c.job==='wizard'&&c.jobLevel===1&&retained(c),'wizard promotion');
+          check(c.job===promotion&&c.jobLevel===1&&retained(c),'promotion '+job);
           await send('local-run-cancel',{key:'regular-run',confirmCancel:true});
-          const build=spec=>({...c,spec,talents:{...c.talents,['wizard.'+branch+'.s1']:1}});
-          const learn=spec=>({wid:'wizard-learn',rev:1,patch:{'characters.v1':JSON.stringify([build(spec)])}});
+          const build=spec=>({...c,spec,talents:{...c.talents,[talent]:1}});
+          const learn=spec=>({wid:'combat-learn',rev:1,patch:{'characters.v1':JSON.stringify([build(spec)])}});
           const snapshot=await read();
           await send('save',learn((branch+1)%3),400);
           check((await read()).revision===snapshot.revision,'wrong specialization persisted');
-          check((await send('save',learn(branch))).rev===2,'learn wizard skill');
+          check((await send('save',learn(branch))).rev===2,'learn starting skill');
           await t.restart();
           await send('login',t.credentials);
           const reloaded=await send('save');
           check(reloaded.rev===2&&reloaded.doc['account.v1']===after['account.v1']&&
-            reloaded.doc['characters.v1']===learn(branch).patch['characters.v1'],'wizard reload');
+            reloaded.doc['characters.v1']===learn(branch).patch['characters.v1'],'promoted character reload');
           const ready=await read();
-          const result=await runNativeWorker({doc:reloaded.doc,char:c.id,branch,skill},
+          const result=await runNativeWorker({doc:reloaded.doc,char:c.id,job,branch,talent,skill},
             {workerUrl:'/wizard-combat.mjs'});
-          check(result.skill===skill&&result.casts>0&&result.damage>0,'wizard combat '+skill);
+          check(result.skill===skill&&result.verified,'combat '+skill);
           check((await read()).revision===ready.revision,'combat probe wrote save');
           return;
         }
@@ -304,6 +318,6 @@ module.exports=async function storyApi({page,run,cases,project}){
           bag.some(item=>item.uid===grants[0].settleReply.storyItems[0].uid),'duplicate retry loot');
         check(!(await send('run',{...open,key:'after-retry'})).storyOffers.length,'reward offered again');
       }finally{t.close();delete window.storyTest}
-    },{doc,job,mode,stage,before,promotion,branch,skill:skills[branch]});
+    },{doc,job,mode,stage,before,promotion,branch,talent,skill});
   }
 };

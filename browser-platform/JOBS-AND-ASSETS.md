@@ -159,3 +159,26 @@
 | wizard.2.s1 | jupitel_thunder | client/assets/icons/wz_jupitel.png | 9daeab76de55 |
 
 - 一轉 9 職男女初始角色、二轉 14 職城堡結算、42 組專精、1,050 個天賦節點與圖示、84 次技能建構及舊巫師結算通過。其餘 13 職尚待相同的瀏覽器施放驗證。三、四轉未實作。未更動職業、裝備、經驗值或獎勵。
+
+## 2026-12-31 二轉全職業起始技能驗證（基準 3fe0fa1）
+
+- 原版城堡結算使用隔離角色，每個專精各一份存檔。驗證一轉天賦保留、錯誤專精拒寫、正確天賦儲存、重啟本機 API 後重新登入，以及角色與帳號資料一致。原生戰鬥模擬從技能選單取得技能，保留初始裝備，每組 15 秒。
+- 31 組檢查施放與該技能的正傷害，7 組檢查有來源的增益，另測睡眠、弱化、低血量治療及受擊反擊。未驗證正式城堡任務、完整戰鬥介面、每項附加效果、精確數值或動畫。城堡入口仍未開放。三、四轉未實作，未變更平衡。
+- 下表括號為 client/assets/icons/ 下的 PNG 檔名（省略 .png），對應 admin/talents.json。從 Pages 逐張取得 42 張圖示，均可解碼、與原檔相同，大小及 SHA-256 符合線上 sw.js。沿用既有來源與授權紀錄，無新增素材。
+
+| 二轉職業 | 專精 0 | 專精 1 | 專精 2 |
+| --- | --- | --- | --- |
+| 騎士 | brandish_spear (pr_brandishspear) | pierce (kn_pierce) | auto_counter (kn_autocounter) |
+| 十字軍 | spear_quicken (cr_spearquicken) | holy_cross (cr_holycross) | shield_boomerang (cr_shieldboomerang) |
+| 巫師 | meteor_storm (wz_meteor) | frost_nova (wz_frostnova) | jupitel_thunder (wz_jupitel) |
+| 賢者 | volcano (sa_volcano) | earth_spike (wz_earthspike) | hindsight (sa_autospell) |
+| 獵人 | blitz_beat (ht_blitzbeat) | claymore_trap (ht_claymoretrap) | beast_strafing (ht_beastbane) |
+| 吟遊詩人 | arrow_vulcan (cg_arrowvulcan) | lullaby (bd_lullaby) | drum_battlefield (bd_drumbattlefield) |
+| 祭司 | sanctuary (pr_sanctuary) | benedictio (pr_benedictio) | impositio (pr_impositio) |
+| 武僧 | call_spirits (mo_callspirits) | chain_combo (mo_chaincombo) | fury (mo_explosionspirits) |
+| 刺客 | sonic_blow (as_sonicblow) | enchant_poison (as_enchantpoison) | cloaking (as_cloaking) |
+| 流氓 | back_stab (rg_backstap) | divest_weapon (rg_stripweapon) | steal_coin (rg_stealcoin) |
+| 鐵匠 | axe_tornado (nc_axetornado) | weapon_perfection (bs_weaponperfect) | greed (bs_greed) |
+| 鍊金術師 | acid_terror (am_acidterror) | call_homunculus (am_callhomun) | potion_pitcher (am_potionpitcher) |
+| 拳聖 | warmth_sun (sg_sun_warm) | full_moon_kick (sj_fullmoonkick) | falling_star (sj_fallingstar) |
+| 悟靈士 | esma (sl_sma) | estun (sl_stun) | kaahi (sl_kaahi) |
