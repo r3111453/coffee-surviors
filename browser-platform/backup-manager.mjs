@@ -24,7 +24,12 @@ function clearSelection(){
   selectionVersion++;selected=null;$('backup-file').value='';$('confirm').checked=false;
   $('selected-file').textContent='尚未選擇檔案。';
 }
+const warning=document.createElement('span');
+warning.id='restore-warning';
+$('confirm').parentElement.append(warning);
 function setPending(items){
+  $('confirm').checked=false;
+  warning.textContent=items.length?' 還原也會取消以下 '+items.length+' 筆未完成流程：'+items.map(r=>r.key).join('、')+'。':'';
   pending=items;
   const placeholder=document.createElement('option');
   placeholder.value='';placeholder.textContent=items.length?'請選擇流程':'無待處理流程';
@@ -64,6 +69,7 @@ async function refresh(){
 }
 function explain(error){
   if(error.status===401)return '帳號、密碼不正確，或登入已失效。';
+  if(error.message==='pendingChanged')return '未完成流程已變更，未還原存檔。請重新讀取後再確認。';
   if(error.message==='runAlreadyCompleted')return '此流程已完成，不能取消。請重新讀取。';
   if(error.status===409)return '存檔版本已變更。請重新讀取，確認後再還原。';
   if(error.status===400)return '備份格式不正確，或尚未確認還原。';
@@ -72,7 +78,10 @@ function explain(error){
 async function run(work){
   if(busy)return;
   busy=true;render();
-  try{await work();}catch(error){status(explain(error));}
+  try{await work();}catch(error){
+    if(error.status===409)$('confirm').checked=false;
+    status(explain(error));
+  }
   finally{busy=false;render();}
 }
 $('login').addEventListener('submit',event=>{
@@ -127,7 +136,8 @@ $('confirm').addEventListener('change',render);
 $('restore').addEventListener('click',()=>void run(async()=>{
   if(!current||!selected||!$('confirm').checked)return;
   const result=await request('local-backup','POST',{
-    rev:current.sourceRev,wid:'restore-'+crypto.randomUUID(),confirmReplace:true,backup:selected
+    rev:current.sourceRev,wid:'restore-'+crypto.randomUUID(),confirmReplace:true,backup:selected,
+    pendingIds:pending.map(run=>run.id)
   });
   clearSelection();
   await refresh();

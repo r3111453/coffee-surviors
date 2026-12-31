@@ -208,6 +208,37 @@ async function backupManagerTest(browser,origin){
     await fileInput.setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))});
     await waitStatus('尚未還原');assert.equal(await page.locator('#restore').isDisabled(),true);checked('restore requires explicit confirmation');
     await page.locator('#confirm').check();
+    const warning=page.locator('#restore-warning');
+    assert.match(await warning.innerText(),/1 筆.*pending-fixture-01/);
+    assert.doesNotMatch(await warning.innerText(),/pending-fixture-02/);
+    // A second tab opens a different run at the same revision and count.
+    const other=await context.newPage();
+    await other.goto(origin+'/coffee-surviors/offline-api/backup-manager.html');
+    const before=await other.evaluate(async()=>{
+      const {openLocalStore}=await import('./local-store.mjs');
+      const store=await openLocalStore();
+      const record=await store.read('local-profile');
+      const runs=record.value.runs.map(r=>r.state==='open'?{...r,state:'cancelled'}:r);
+      runs.push({key:'pending-fixture-03',id:crypto.randomUUID(),state:'open'});
+      const result=await store.write('local-profile',record.revision,{...record.value,runs});
+      store.close();
+      return result;
+    });
+    await page.locator('#restore').click();await waitStatus('未完成流程已變更');
+    assert.equal(await page.locator('#confirm').isChecked(),false);
+    assert.equal(await page.locator('#restore').isDisabled(),true);
+    assert.deepEqual(await other.evaluate(async()=>{
+      const {openLocalStore}=await import('./local-store.mjs');
+      const store=await openLocalStore();
+      const record=await store.read('local-profile');
+      store.close();
+      return record;
+    }),before);
+    await other.close();
+    checked('same-count pending swap in another tab blocks restore without any profile write');
+    await page.locator('#refresh').click();await waitStatus('已重新讀取存檔。');
+    assert.match(await warning.innerText(),/1 筆.*pending-fixture-03/);
+    await page.locator('#confirm').check();
     // Concurrent document change in a second connection, preserving the current session.
     await page.evaluate(async()=>{
       const {openLocalStore}=await import('./local-store.mjs');
@@ -223,6 +254,7 @@ async function backupManagerTest(browser,origin){
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.match(await page.locator('#revision').innerText(),/版本：3/);checked('restore succeeds after explicit refresh and confirmation');
     assert.match(await page.locator('#pending-summary').innerText(),/0 筆/);checked('restore clears pending journal list');
+    assert.equal(await warning.textContent(),'');checked('reviewed cancellation warning clears on success');
     assert.deepEqual((await readDownload('#export-current')).doc,imported.doc);checked('restored document exported exactly');
     const previous=await readDownload('#export-previous');
     assert.deepEqual(previous,{format:exported.format,sourceRev:2,doc:{synthetic:'3'}});checked('prior snapshot is downloadable');

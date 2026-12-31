@@ -185,7 +185,43 @@ try{
  const lost=await pendingRun;
  check('run settlement conflict not automatically retried',intervening.body.rev===9&&lost.status===409&&settles===3);
  check('conflicting run remains open',(await send('op','POST',{op:'runstate',key:'run-race-01'},localToken)).body.s==='open');
- const restoredDuringRun=await send('local-backup','POST',{rev:9,wid:'run-restore-01',confirmReplace:true,backup:exported.body},localToken);
+ const restoreIntent={rev:9,wid:'run-restore-01',confirmReplace:true,backup:exported.body};
+ for(const [label,pendingIds] of Object.entries({missing:undefined,empty:[],stale:[opened.body.run],duplicate:[race.body.run,race.body.run],invalid:null})){
+   const denied=await send('local-backup','POST',{...restoreIntent,pendingIds},localToken);
+   check('unreviewed run blocks restore '+label,
+     denied.status===409&&denied.body.error==='pendingChanged');
+ }
+ check('rejection preserves current save, previous snapshot and open run',
+   (await send('save','GET',undefined,localToken)).body.doc.race==='true'&&
+   (await send('local-backup-previous','GET',undefined,localToken)).body.sourceRev===4&&
+   (await send('local-runs','GET',undefined,localToken)).body.pending[0].id===race.body.run);
+ const reviewed={...restoreIntent,pendingIds:[race.body.run]};
+ // Force an actual conflict after the restore reads its matching snapshot.
+ // A retry must check the new pending list, even at the same save revision.
+ const {openLocalStore}=await import('../browser-platform/local-store.mjs');
+ const db=await openLocalStore({name});
+ let attempts=0;
+ const manager=await createLocalApi({store:{...db,async write(...args){
+   if(++attempts===1){
+     const other=await send('run','POST',{key:'during-restore'},localToken);
+     check('other connection opens a run during restore',other.status===200);
+   }
+   return db.write(...args);
+ }}});
+ try{
+   const req=new Request(location.origin+'/api/local-backup',{method:'POST',
+     headers:{'Content-Type':'application/json','x-session':localToken},body:JSON.stringify(reviewed)});
+   const conflict=await manager.handle(req,'local-backup');
+   check('restore rechecks pending IDs on transaction retry',attempts===1&&conflict.status===409&&
+     (await conflict.json()).error==='pendingChanged');
+   const record=await db.read('local-profile');
+   check('both runs survive the race with the previous backup intact',record.value.rev===9&&
+     record.value.restoreBackup.sourceRev===4&&record.value.runs.filter(r=>r.state==='open').length===2);
+ }finally{manager.close();}
+ check('separately reviewed extra run can be cancelled',
+   (await send('local-run-cancel','POST',{key:'during-restore',confirmCancel:true},localToken)).status===200);
+ const restoredDuringRun=await send('local-backup','POST',reviewed,localToken);
+ check('reviewed restore replays after pending list clears',(await send('local-backup','POST',reviewed,localToken)).body.rev===10);
  check('restoring document invalidates pending run',restoredDuringRun.status===200&&restoredDuringRun.body.rev===10&&(await send('op','POST',{op:'loot',key:'run-race-01'},localToken)).status===403);
  check('cancelled run cannot reopen under same key',(await send('run','POST',{key:'run-race-01'},localToken)).status===409);
  check('completed run still cannot settle a second time',(await send('op','POST',settleRequest,localToken)).body.again===true&&settles===3);

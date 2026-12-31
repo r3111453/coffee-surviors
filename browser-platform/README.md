@@ -83,7 +83,11 @@ profile name, password verifier, session token or mutation receipts.
 
 - `GET /api/local-backup`: returns a JSON object with format
   `browser-platform-local-save-v1`, source revision and opaque document.
-- `POST /api/local-backup`: accepts `{rev, wid, confirmReplace: true, backup}`.
+- `POST /api/local-backup`: accepts `{rev, wid, confirmReplace: true, backup, pendingIds}`.
+  Review the pending runs returned by GET /api/local-runs and send their IDs
+  in list order. Omitting pendingIds means no runs may be cancelled. A 409
+  pendingChanged requires reloading and reviewing the list before confirming.
+  The IDs are local to the restore request and never part of the backup.
   Supply the current local revision, a unique write ID and the complete exported
   backup object. The current revision must match; restoration increments it
   rather than rolling it back. Repeated write IDs replay the committed receipt.

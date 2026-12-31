@@ -363,6 +363,14 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
           return {next:{...old,doc:slot.snapshot.doc,rev,runs,restoreBackup:backup(old.rev,old.doc),
             receipts:[...receipts,{id:b.wid,signature,reply}]},reply};
         }
+        // A run can open or close without changing the document revision.
+        // Compare the reviewed journal on every CAS attempt, after receipt
+        // replay. Older requests without a list can only restore idle saves.
+        const ids=(old.runs??[]).filter(r=>r.state==='open').map(r=>r.id);
+        const reviewed=b.pendingIds===undefined?[]:b.pendingIds;
+        if(!Array.isArray(reviewed)||reviewed.length!==ids.length||
+           ids.some((id,i)=>typeof id!=='string'||!id||reviewed[i]!==id))
+          fail(409,'pendingChanged');
         // Do not roll back account/session or revision, even when restoring an old document.
         const rev=old.rev+1,reply={rev,...trade()};
         return {next:{...old,doc,rev,restoreBackup:backup(old.rev,old.doc),
