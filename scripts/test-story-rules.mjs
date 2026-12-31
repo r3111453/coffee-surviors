@@ -48,7 +48,7 @@ for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_c
 }
 assert.equal(fixtures.length,46);
 await checkStoryExtensions({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
-checkLegacyShipLoad({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
+await checkLegacyShipLoad({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryWeapons({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryRoster({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryGrowth({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});

@@ -12,6 +12,7 @@ module.exports=async function checkStories({page,run,root}){
     const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
     window.story=(action,args)=>runNativeWorker({action,args,jobs},{workerUrl:'/qa-story.mjs'});
   },jobs);
+  await require('./story-preflight.cjs')(page,cases[0]);
   const opened=await page.evaluate(async cases=>{
     const out=[];
     for(const {before,char,stage} of cases){

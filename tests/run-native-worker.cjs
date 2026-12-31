@@ -38,7 +38,12 @@ async function main(){
        import environment from '/client/offline-api/local-environment.mjs';
        self.onmessage=({data})=>{
          const journal=createStoryJournal({nativeTransaction,rules,jobs:data.jobs,jobRules:environment.settings.jobs});
-         try{self.postMessage({ok:true,result:journal[data.action](data.args)})}
+         try{
+           const {action,args}=data;
+           const result=action==='shipProbe'&&['storyOffers','normalizeLoad'].includes(args.body.op)?
+             nativeTransaction(args.doc,args.body):journal[action](args);
+           self.postMessage({ok:true,result});
+         }
          catch(error){self.postMessage({ok:false,error:error.field??error.message})}
        };
      `);

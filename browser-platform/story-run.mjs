@@ -301,3 +301,58 @@ export function createStoryLifecycle({execute,contract,environment,talents,now=D
     }
   };
 }
+
+// Internal only. A trusted host supplies the authenticated profile record's
+// store revision, never a document or reward chosen by the client. Keep this
+// separate from login and battle settlement until recovery UI is available.
+export async function preflightShipWeapons({store,revision,execute}){
+  const record=await store.read('local-profile');
+  check(record&&record.revision===revision);
+  const {value:profile}=record;
+  const {doc,rev,runs=[]}=profile;
+  check(Number.isSafeInteger(rev)&&rev>=0&&rev<Number.MAX_SAFE_INTEGER);
+  check(runs.every(r=>r.state==='done'||r.state==='cancelled'));
+  const chars=[...roster(doc).values()];
+  const stage='sunken_story';
+  const pending=chars.filter(c=>Array.isArray(c.stagesCleared)&&c.stagesCleared.includes(stage)&&
+    !Object.hasOwn(c,'storyWeapon')&&!Object.hasOwn(c,'storyWeaponIds'));
+  if(!pending.length)return {rev,count:0};
+  // Do not rotate the original backup or reissue after restoring an old doc.
+  check(!Object.hasOwn(profile,'shipBackfillV1'));
+  const account=JSON.parse(doc['account.v1']);
+  const ids=indexed(account.inventory,'uid');
+  const existing=new Set(account.inventory.map(item=>item.itemId));
+  const expected=new Map();
+  for(const c of pending){
+    check(!claimed(runs,c.id,stage));
+    // Ask the native rules for all options on a disposable pre-clear copy.
+    // Any matching gear in shared inventory makes ownership ambiguous.
+    const probe=chars.map(x=>x===c?{...c,stagesCleared:c.stagesCleared.filter(s=>s!==stage)}:x);
+    const result=await execute({doc:{...doc,'characters.v1':JSON.stringify(probe)},
+      body:{op:'storyOffers',char:c.id,stage}});
+    check(result.version===1&&result.offers.length>0&&
+      result.offers.every(o=>Number.isSafeInteger(o.id)&&!existing.has(o.id)));
+    expected.set(c.id,result.offers[0].id);
+  }
+  const load=async input=>(await execute({doc:{...input},body:{op:'normalizeLoad'}})).doc;
+  const next=await load(doc);
+  const updated=chars.map(c=>expected.has(c.id)?
+    {...c,storyWeapon:true,storyWeaponIds:[expected.get(c.id)]}:c);
+  const bag=JSON.parse(next['account.v1']).inventory;
+  const added=bag.slice(ids.size);
+  check(added.length===pending.length);
+  indexed(bag,'uid');
+  const claims=pending.map((c,i)=>{
+    const {itemId,uid}=added[i];
+    check(itemId===expected.get(c.id));
+    return {char:c.id,itemId,uid};
+  });
+  check(same(JSON.parse(next['characters.v1']),updated));
+  check(same(JSON.parse(next['account.v1']),{...account,inventory:[...account.inventory,...added]}));
+  for(const key of ['account.v1','characters.v1'])check(next[key].length<=4000000);
+  check(same(next,{...doc,'characters.v1':next['characters.v1'],'account.v1':next['account.v1']}));
+  check(same(await load(next),next));
+  const snapshot={format:'browser-platform-local-save-v1',sourceRev:rev,doc};
+  await store.write('local-profile',revision,{...profile,rev:rev+1,doc:next,shipBackfillV1:{snapshot,claims}});
+  return {rev:rev+1,count:claims.length};
+}
