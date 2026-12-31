@@ -315,6 +315,38 @@ export function validShipRollV1(id,affixes){
     same(affixes,[{stat:primary,value:1},{stat:attack,value:0.01}]);
 }
 
+// Only an unchanged reward from a distinct, completed journal entry can
+// explain a matching item in the shared bag. A character marker, equipped
+// slot or catalog ID by itself is not evidence of that item's origin.
+function unverifiedShipItems(inventory,runs,characters){
+  const paid=new Map(),owners=new Set(),entries=new Set();
+  for(const run of runs){
+    const ctx=run.context;
+    if(run.state!=='done'||ctx?.kind!=='story-v1'||ctx.stage!=='sunken_story')continue;
+    const items=run.settleReply?.storyItems;
+    check(Array.isArray(items)&&items.length<=1);
+    if(!items.length)continue;
+    const item=items[0],owner=characters.get(ctx.character_id);
+    check(typeof run.id==='string'&&run.id.length&&ctx.id===run.id&&!entries.has(run.id));
+    check(owner?.storyWeapon===true&&!owners.has(owner.id)&&same(owner.storyWeaponIds,[item?.itemId]));
+    check(typeof item?.uid==='string'&&item.uid.length&&!paid.has(item.uid));
+    const offer=ctx.offer;
+    check(offer?.version===1&&Array.isArray(offer.offers)&&offer.offers.some(o=>
+      o?.id===item.itemId&&o.quality===item.quality&&o.tier===item.tier&&
+      o.ilvl===item.ilvl&&same(o.affixes,item.affixes)));
+    entries.add(run.id);
+    owners.add(owner.id);
+    paid.set(item.uid,item);
+  }
+  const unresolved=new Set();
+  for(const item of inventory){
+    const receipt=paid.get(item.uid);
+    if(receipt)check(receipt.itemId===item.itemId);
+    if(!same(receipt,item))unresolved.add(item.itemId);
+  }
+  return {unresolved,paid};
+}
+
 // Internal only. A trusted host supplies the authenticated profile record's
 // store revision, never a document or reward chosen by the client. Keep this
 // separate from login and battle settlement until recovery UI is available.
@@ -325,7 +357,8 @@ export async function preflightShipWeapons({store,revision,execute}){
   const {doc,rev,runs=[]}=profile;
   check(Number.isSafeInteger(rev)&&rev>=0&&rev<Number.MAX_SAFE_INTEGER);
   check(runs.every(r=>r.state==='done'||r.state==='cancelled'));
-  const chars=[...roster(doc).values()];
+  const characters=roster(doc);
+  const chars=[...characters.values()];
   const stage='sunken_story';
   // A half-written claim is not a clean no-op. Never let native loading
   // reinterpret false/empty markers as permission to grant another weapon.
@@ -351,18 +384,18 @@ export async function preflightShipWeapons({store,revision,execute}){
   check(!Object.hasOwn(profile,'shipBackfillV1'));
   const account=JSON.parse(doc['account.v1']);
   const ids=indexed(account.inventory,'uid');
-  const existing=new Set(account.inventory.map(item=>item.itemId));
+  const {unresolved,paid}=unverifiedShipItems(account.inventory,runs,characters);
   const expected=new Map();
   for(const c of pending){
     check(!claimed(runs,c.id,stage));
     // Ask the native rules for all options on a disposable pre-clear copy.
-    // Any matching gear in shared inventory makes ownership ambiguous.
+    // Every matching copy must have an independent settlement receipt.
     const probe=chars.map(x=>x===c?{...c,stagesCleared:c.stagesCleared.filter(s=>s!==stage)}:x);
     const result=await execute({doc:{...doc,'characters.v1':JSON.stringify(probe)},
       body:{op:'storyOffers',char:c.id,stage}});
     check(result.version===1&&result.offers.length>0&&
       result.offers.every(o=>o?.quality===2&&o.tier===1&&o.ilvl===15&&
-        validShipRollV1(o.id,o.affixes)&&!existing.has(o.id)));
+        validShipRollV1(o.id,o.affixes)&&!unresolved.has(o.id)));
     expected.set(c.id,result.offers[0]);
   }
   const load=async input=>(await execute({doc:{...input},body:{op:'normalizeLoad'}})).doc;
@@ -378,7 +411,7 @@ export async function preflightShipWeapons({store,revision,execute}){
     // the same table without replacing one roll with the other.
     const offer=expected.get(c.id);
     const {itemId,uid,affixes}=added[i];
-    check(/^[a-zA-Z0-9_-]{1,80}$/.test(uid)&&validShipRollV1(itemId,affixes));
+    check(!paid.has(uid)&&/^[a-zA-Z0-9_-]{1,80}$/.test(uid)&&validShipRollV1(itemId,affixes));
     check(same(added[i],{uid,itemId:offer.id,cards:[null,null],quality:offer.quality,
       affixes,ilvl:offer.ilvl,tier:offer.tier,isNew:true}));
     return {char:c.id,itemId,uid};

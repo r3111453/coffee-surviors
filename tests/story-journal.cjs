@@ -61,6 +61,34 @@ module.exports=async function checkStories({page,run,root}){
         db.close();db=await openLocalStore({name});
         const saved=await db.read(char);
         check(JSON.stringify(saved.value)===JSON.stringify(next),'reload');
+        if(i===0){
+          // Two independent connections see an already-paid swordsman and
+          // a different legacy swordsman missing the same catalog weapon.
+          const {preflightShipWeapons}=await import('/browser-platform/story-run.mjs');
+          const key='local-profile';
+          const [base]=JSON.parse(cases[i].before['characters.v1']);
+          const idle={...base,id:'legacy',slot:1,equipped:{},stagesCleared:[stage]};
+          const doc={...next.doc,'characters.v1':JSON.stringify([c,idle])};
+          await db.write(key,0,{...next,doc});
+          const peer=await openLocalStore({name});
+          try{
+            const execute=input=>window.story('shipProbe',input);
+            const attempt=store=>preflightShipWeapons({store,revision:1,execute});
+            const results=await Promise.allSettled([attempt(db),attempt(peer)]);
+            check(results.filter(r=>r.status==='fulfilled'&&r.value.count===1).length===1,'shared payout');
+            check(results.some(r=>r.status==='rejected'&&r.reason instanceof RevisionConflict),'shared conflict');
+            db.close();db=await openLocalStore({name});
+            const stored=await db.read(key);
+            const ledger=stored.value.shipBackfillV1;
+            const items=JSON.parse(stored.value.doc['account.v1']).inventory;
+            check(stored.revision===2&&ledger.claims.length===1&&ledger.claims[0].char===idle.id&&
+              JSON.stringify(ledger.snapshot.doc)===JSON.stringify(doc),'shared backup');
+            check(JSON.stringify(items.slice(0,-1))===JSON.stringify(bag)&&
+              items.at(-1).itemId===bag.at(-1).itemId&&items.at(-1).uid!==bag.at(-1).uid,'shared item');
+            check((await preflightShipWeapons({store:db,revision:2,execute})).count===0&&
+              (await peer.read(key)).revision===2,'shared replay');
+          }finally{peer.close()}
+        }
         if(i!==0&&i!==18)continue;
         await reject('settle',{...args,profile:saved.value});
         const request={key:'retry-key',char,stage,storyProtocol:1};

@@ -71,6 +71,68 @@ function checkRollTable(rules){
   console.log('PASS: '+count+' native affix combinations across all 13 ship items');
 }
 
+// Start from real journal settlements, including every alternate reward.
+// The second character cleared the stage before one-time markers existed.
+async function checkSharedShipBag({fixtures,nativeTransaction,finish,journal}){
+  let accepted=0,rejected=0;
+  for(const {before:doc,char,stage} of fixtures){
+    if(stage!=='sunken_story')continue;
+    const id='paid',profile={doc,rev:2,runs:[]};
+    const {context,reply}=journal.open({profile,id,request:{char,stage,key:id,storyProtocol:1},now:0});
+    profile.runs.push({id,key:id,context,state:'open'});
+    for(const choice of reply.storyOffers){
+      const next=finish({doc,char,stage,offers:[choice]});
+      const paid=journal.settle({profile,id,next,now:10000}).next;
+      const [owner]=JSON.parse(paid.doc['characters.v1']);
+      const [base]=JSON.parse(doc['characters.v1']);
+      const idle={...base,id:'legacy',slot:1,equipped:{},stagesCleared:[stage]};
+      paid.doc['characters.v1']=JSON.stringify([owner,idle]);
+      const original=structuredClone(paid);
+      const execute=({doc,body})=>nativeTransaction(doc,body);
+      let row;
+      const store={read:async()=>structuredClone(row),write:async(key,revision,value)=>{
+        assert.equal(key,'local-profile');
+        assert.equal(revision,row.revision);
+        row={revision:revision+1,value};
+      }};
+      const attempt=()=>preflightShipWeapons({store,revision:row.revision,execute});
+      for(const edit of [
+        p=>p.runs.pop(),
+        p=>p.runs.push(structuredClone(p.runs[0])),
+        (p,r)=>r.state='cancelled',
+        (p,r)=>r.context.character_id='missing',
+        (p,r)=>r.context.offer.offers=[],
+        (p,r)=>r.settleReply.storyItems[0].uid+='x',
+        (p,r)=>r.settleReply.storyItems[0].affixes[0].value++,
+        (p,r,a)=>a.inventory.push({...a.inventory.at(-1),uid:'unclaimed'}),
+        (p,r,a)=>a.inventory.at(-1).refine=1,
+        p=>p.doc['characters.v1']=JSON.stringify([{...owner,storyWeaponIds:[999]},idle])
+      ]){
+        const p=structuredClone(original),a=JSON.parse(p.doc['account.v1']);
+        edit(p,p.runs[0],a);
+        p.doc['account.v1']=JSON.stringify(a);
+        row={revision:4,value:p};
+        const prior=structuredClone(row);
+        await assert.rejects(attempt(),/invalidStoryRun/);
+        assert.deepEqual(row,prior);
+        rejected++;
+      }
+      row={revision:4,value:paid};
+      assert.deepEqual(await attempt(),{rev:4,count:1});
+      assert.deepEqual(row.value.shipBackfillV1.snapshot.doc,original.doc);
+      assert.deepEqual(row.value.runs,original.runs);
+      const bag=JSON.parse(row.value.doc['account.v1']).inventory;
+      assert.deepEqual(bag.slice(0,-1),JSON.parse(original.doc['account.v1']).inventory);
+      assert.notEqual(bag.at(-1).uid,bag.at(-2).uid);
+      assert.deepEqual(await attempt(),{rev:4,count:0});
+      assert.equal(row.revision,5);
+      accepted++;
+    }
+  }
+  assert.equal(accepted,32);
+  console.log('PASS: '+accepted+' attributed shared ship rewards, '+rejected+' ambiguous cases blocked');
+}
+
 // Loading a legacy roster can generate an idle character's missing ship
 // weapon. Keep that separate from any award for the active character.
 // normalizeLoad here is a test projection only, never a profile write.
@@ -79,6 +141,7 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
   const load=doc=>nativeTransaction(doc,{op:'normalizeLoad'}).doc;
   const bag=doc=>JSON.parse(doc['account.v1']).inventory;
   checkRollTable(rules);
+  await checkSharedShipBag({fixtures,nativeTransaction,finish,journal});
   let count=0,ambiguous=0,invalidGear=0;
   for(const {before,char,stage,promotion} of fixtures){
     const [active]=JSON.parse(before['characters.v1']);
