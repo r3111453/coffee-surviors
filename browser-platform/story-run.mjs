@@ -302,6 +302,19 @@ export function createStoryLifecycle({execute,contract,environment,talents,now=D
   };
 }
 
+// Pin the original tier-one ship table for isolated V1 grants only.
+// coffeeOriginalDraw uses layout [1,3] here. w8 adds pierce for the
+// rod, bow and rifle. Never reinterpret an existing or imported item.
+const shipItems=new Set([1110,1152,1407,2104,1309,1355,1210,1607,1511,1711,13007,13150,1806]);
+const shipPierce=new Set([1607,1711,13150]);
+export function validShipRollV1(id,affixes){
+  if(!shipItems.has(id)||!Array.isArray(affixes)||affixes.length!==2)return false;
+  const primary=affixes[0]?.stat,attack=affixes[1]?.stat;
+  return ['str','agi','vit','int','dex','luk'].includes(primary)&&
+    (['crit','cd','area'].includes(attack)||(attack==='pierce'&&shipPierce.has(id)))&&
+    same(affixes,[{stat:primary,value:1},{stat:attack,value:0.01}]);
+}
+
 // Internal only. A trusted host supplies the authenticated profile record's
 // store revision, never a document or reward chosen by the client. Keep this
 // separate from login and battle settlement until recovery UI is available.
@@ -348,7 +361,8 @@ export async function preflightShipWeapons({store,revision,execute}){
     const result=await execute({doc:{...doc,'characters.v1':JSON.stringify(probe)},
       body:{op:'storyOffers',char:c.id,stage}});
     check(result.version===1&&result.offers.length>0&&
-      result.offers.every(o=>Number.isSafeInteger(o.id)&&!existing.has(o.id)));
+      result.offers.every(o=>o?.quality===2&&o.tier===1&&o.ilvl===15&&
+        validShipRollV1(o.id,o.affixes)&&!existing.has(o.id)));
     expected.set(c.id,result.offers[0]);
   }
   const load=async input=>(await execute({doc:{...input},body:{op:'normalizeLoad'}})).doc;
@@ -360,13 +374,11 @@ export async function preflightShipWeapons({store,revision,execute}){
   check(added.length===pending.length);
   indexed(bag,'uid');
   const claims=pending.map((c,i)=>{
-    // Offers and normalizeLoad roll independently. Compare the fixed
-    // properties and affix structure without replacing the actual roll.
+    // The two native calls roll independently. Validate both against
+    // the same table without replacing one roll with the other.
     const offer=expected.get(c.id);
     const {itemId,uid,affixes}=added[i];
-    check(/^[a-zA-Z0-9_-]{1,80}$/.test(uid)&&Array.isArray(affixes)&&
-      affixes.length===offer.affixes.length&&affixes.every(a=>a&&typeof a.stat==='string'&&
-        a.stat.length&&Number.isFinite(a.value)&&same(a,{stat:a.stat,value:a.value})));
+    check(/^[a-zA-Z0-9_-]{1,80}$/.test(uid)&&validShipRollV1(itemId,affixes));
     check(same(added[i],{uid,itemId:offer.id,cards:[null,null],quality:offer.quality,
       affixes,ilvl:offer.ilvl,tier:offer.tier,isNew:true}));
     return {char:c.id,itemId,uid};

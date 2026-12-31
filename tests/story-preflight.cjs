@@ -74,16 +74,22 @@ module.exports=async function checkPreflight(page,{before,char}){
       await reject(9);
       check(equal((await read()).value,partial),'partial marker overwritten');
       await other.write(key,9,profile);
-      await reject(10,async input=>{
-        const result=await execute(input);
-        if(input.body.op==='normalizeLoad'){
-          const a=JSON.parse(result.doc['account.v1']);
-          a.inventory.at(-1).cards[0]=1;
-          result.doc['account.v1']=JSON.stringify(a);
-        }
-        return result;
-      });
-      check((await read()).revision===10&&equal((await read()).value,profile),'partial batch written');
+      for(const corrupt of [
+        item=>item.cards[0]=1,
+        item=>item.affixes[0].value=2,
+        item=>item.affixes[1].stat='pierce' // swordsman's first sword
+      ]){
+        await reject(10,async input=>{
+          const result=await execute(input);
+          if(input.body.op==='normalizeLoad'){
+            const a=JSON.parse(result.doc['account.v1']);
+            corrupt(a.inventory.at(-1));
+            result.doc['account.v1']=JSON.stringify(a);
+          }
+          return result;
+        });
+        check((await read()).revision===10&&equal((await read()).value,profile),'partial batch written');
+      }
 
       // Exercise recovery with actual local sessions and an independent
       // connection. Only fixture setup bypasses character creation.

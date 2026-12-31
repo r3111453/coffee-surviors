@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createStoryJournal,preflightShipWeapons,recoverShipWeapons} from '../browser-platform/story-run.mjs';
+import {createStoryJournal,preflightShipWeapons,recoverShipWeapons,validShipRollV1} from '../browser-platform/story-run.mjs';
 
 export function checkStoryWeapons({fixtures,nativeTransaction,finish,jobs,rules}){
   const journal=createStoryJournal({nativeTransaction,jobs,rules,jobRules:{}});
@@ -42,6 +42,35 @@ export function checkStoryWeapons({fixtures,nativeTransaction,finish,jobs,rules}
   console.log('PASS: '+grants+' ship choices, '+losses+' losses, '+rejected+' rejected weapon edits');
 }
 
+// Enumerate both native draws in the test process only. Check every
+// candidate, including the alternate choices not used for backfill.
+function checkRollTable(rules){
+  const ids=new Set(Object.values(rules.cz).flat());
+  assert.equal(ids.size,13);
+  const random=Math.random;
+  let count=0;
+  try{
+    for(const id of ids){
+      const pierce=[1607,1711,13150].includes(id);
+      const width=pierce?4:3;
+      const seen=new Set();
+      for(let i=0;i<6;i++)for(let j=0;j<width;j++){
+        const draws=[(i+0.5)/6,(j+0.5)/width];
+        Math.random=()=>draws.shift();
+        const roll=rules.cv(rules.cA,1,id);
+        assert.equal(draws.length,0);
+        assert.ok(validShipRollV1(id,roll),String(id));
+        assert.equal(validShipRollV1(id,[roll[0],{stat:'pierce',value:0.01}]),pierce);
+        seen.add(JSON.stringify(roll));
+      }
+      assert.equal(seen.size,6*width);
+      count+=seen.size;
+    }
+  }finally{Math.random=random}
+  assert.equal(count,252);
+  console.log('PASS: '+count+' native affix combinations across all 13 ship items');
+}
+
 // Loading a legacy roster can generate an idle character's missing ship
 // weapon. Keep that separate from any award for the active character.
 // normalizeLoad here is a test projection only, never a profile write.
@@ -49,6 +78,7 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
   const journal=createStoryJournal({nativeTransaction,jobs,rules,jobRules:{}});
   const load=doc=>nativeTransaction(doc,{op:'normalizeLoad'}).doc;
   const bag=doc=>JSON.parse(doc['account.v1']).inventory;
+  checkRollTable(rules);
   let count=0,ambiguous=0,invalidGear=0;
   for(const {before,char,stage,promotion} of fixtures){
     const [active]=JSON.parse(before['characters.v1']);
@@ -98,8 +128,18 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
         return result;
       }),/invalidStoryRun/);
     }
+    const [primary,attack]=weapon.affixes;
+    await assert.rejects(attempt(input=>{
+      const result=execute(input);
+      if(input.body.op==='storyOffers')result.offers[0].affixes[0].value=2;
+      return result;
+    }),/invalidStoryRun/);
     for(const edit of [{quality:weapon.quality+1},{tier:weapon.tier+1},{ilvl:weapon.ilvl+1},
       {cards:[1,null]},{refine:9},{affixes:[]},{uid:'bad uid'},
+      {affixes:[attack,primary]},{affixes:[primary,primary]},
+      {affixes:[{...primary,value:-1},attack]},{affixes:[primary,{...attack,value:0.011}]},
+      {affixes:[{...primary,stat:'unknown'},attack]},{affixes:[primary,{...attack,stat:'hp'}]},
+      {affixes:[primary,{...attack,skill:'bash'}]},
       {affixes:weapon.affixes.map(a=>({...a,value:null}))}]){
       await assert.rejects(attempt(input=>{
         const result=execute(input);
