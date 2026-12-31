@@ -95,6 +95,48 @@ module.exports=async function checkPreflight(page,{before,char}){
       // connection. Only fixture setup bypasses character creation.
       const {createLocalApi}=await import('/browser-platform/local-api.mjs');
       const {recoverShipWeapons}=await import('/browser-platform/story-run.mjs');
+      // A transfer carries only the document. Do not infer ownership from
+      // matching catalog IDs when the destination lacks settlement receipts.
+      const transferName='ship-transfer-'+crypto.randomUUID();
+      const transfer=await createLocalApi({name:transferName});
+      const destination=await openLocalStore({name:transferName});
+      try{
+        let session;
+        const send=async(action,body)=>{
+          const response=await transfer.handle(new Request(location.origin,{method:body?'POST':'GET',
+            headers:session?{'x-session':session}:{},body:JSON.stringify(body)}),action);
+          check(response.ok,'portable '+action);
+          return response.json();
+        };
+        session=(await send('register',{name:'transferQA',password:crypto.randomUUID()})).token;
+        const restore=async incoming=>{
+          const {sourceRev:rev}=await send('local-backup');
+          const backup={...snapshot,doc:incoming};
+          const intent={rev,backup,wid:crypto.randomUUID(),confirmReplace:true};
+          const result=await send('local-backup',intent);
+          check(result.rev===rev+1&&equal(await send('local-backup',intent),result),'portable replay');
+          const record=await destination.read(key);
+          check(!record.value.shipBackfillV1&&!record.value.runs&&equal(record.value.doc,incoming),
+            'portable import reconstructed receipts or altered progress');
+          return record;
+        };
+        const verify=async incoming=>{
+          const record=await restore(incoming);
+          const result=await preflightShipWeapons({store:destination,revision:record.revision,execute});
+          check(result.count===0&&equal(await destination.read(key),record),'portable duplicate');
+        };
+        await verify(saved.value.doc);
+        // Both weapons have been sold, but the characters still have claims.
+        await verify({...saved.value.doc,'account.v1':doc['account.v1']});
+        const [paid]=JSON.parse(saved.value.doc['characters.v1']);
+        const mixed={...saved.value.doc,'characters.v1':JSON.stringify([paid,{...c,id:'idle',slot:1,equipped:{}}])};
+        const record=await restore(mixed);
+        let blocked=false;
+        try{await preflightShipWeapons({store:destination,revision:record.revision,execute});}
+        catch(e){if(e.message!=='invalidStoryRun')throw e;blocked=true;}
+        check(blocked&&equal(await destination.read(key),record),'unknown shared gear was reassigned');
+        check(equal((await send('local-backup-previous')).doc,{...saved.value.doc,'account.v1':doc['account.v1']}),'transfer backup drift');
+      }finally{destination.close();transfer.close();indexedDB.deleteDatabase(transferName)}
       const dbName='ship-recovery-'+crypto.randomUUID();
       const db=await openLocalStore({name:dbName});
       const peer=await openLocalStore({name:dbName});

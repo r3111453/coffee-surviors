@@ -1,5 +1,5 @@
 // Standalone local document utility. Does not load the game or its assets.
-import {createLocalApi} from './local-api.mjs';
+import {createLocalApi,backupRoster,validateBackup} from './local-api.mjs';
 const $=id=>document.getElementById(id);
 let api;
 try{api=await createLocalApi();}
@@ -14,14 +14,53 @@ function render(){
   for(const id of controls)$(id).disabled=busy;
   $('export-current').disabled=busy||!current;
   $('export-previous').disabled=busy||!previous;
-  $('restore').disabled=busy||!current||!selected||!$('confirm').checked;
+  $('confirm').disabled=busy||!current||!selected;
+  $('restore').disabled=$('confirm').disabled||!$('confirm').checked;
   $('pending-run').disabled=busy||pending.length===0;
   const chosen=pending.some(run=>run.key===$('pending-run').value);
   $('confirm-cancel').disabled=busy||!chosen;
   $('cancel-run').disabled=busy||!chosen||!$('confirm-cancel').checked;
 }
+// Compare stable IDs, never display names or slot positions. This is a
+// preview only. The original strings, including unknown fields, are imported.
+const review=document.createElement('p');
+review.id='progress-review';
+review.setAttribute('role','status');
+review.style.whiteSpace='pre-line';
+review.style.overflowWrap='anywhere';
+$('selected-file').after(review);
+function reviewProgress(){
+  review.textContent='';
+  if(!selected||!current)return;
+  const incoming=backupRoster(selected.doc);
+  const lines=[];
+  if(Object.hasOwn(current.doc,'account.v1')&&!Object.hasOwn(selected.doc,'account.v1'))
+    lines.push('注意：備份缺少目前的帳號資料，倉庫與貨幣可能遺失。');
+  let existing;
+  try{existing=backupRoster(current.doc);}
+  catch{lines.push('目前角色清單無法讀取，請先匯出存檔再還原。');}
+  if(existing){
+    lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
+    const missing=[],lower=[],changed=[];
+    for(const [id,c] of existing){
+      const next=incoming.get(id);
+      const label=typeof c.name==='string'&&c.name?c.name:id;
+      if(!next){missing.push(label);continue;}
+      for(const [field,title] of [['level','角色等級'],['jobLevel','職業等級']]){
+        if(Number.isSafeInteger(c[field])&&Number.isSafeInteger(next[field])&&next[field]<c[field])
+          lower.push(label+'（'+title+' '+c[field]+' → '+next[field]+'）');
+      }
+      if(c.job!==next.job||c.promotion!==next.promotion)changed.push(label);
+    }
+    if(missing.length)lines.push('還原後將移除：'+missing.join('、')+'。');
+    if(lower.length)lines.push('等級降低：'+lower.join('、')+'。');
+    if(changed.length)lines.push('職業或轉職狀態不同：'+changed.join('、')+'。');
+  }
+  lines.push('還原會取代整份存檔，不會合併角色或道具。');
+  review.textContent=lines.join('\n');
+}
 function clearSelection(){
-  selectionVersion++;selected=null;$('backup-file').value='';$('confirm').checked=false;
+  selectionVersion++;selected=null;reviewProgress();$('backup-file').value='';$('confirm').checked=false;
   $('selected-file').textContent='尚未選擇檔案。';
 }
 const warning=document.createElement('span');
@@ -62,7 +101,7 @@ async function request(action,method='GET',body){
 async function refresh(){
   const next=await request('local-backup');
   if(current?.sourceRev!==next.sourceRev)$('confirm').checked=false;
-  current=next;
+  current=next;reviewProgress();
   try{previous=await request('local-backup-previous');}
   catch(error){if(error.status===404)previous=null;else throw error;}
   setPending((await request('local-runs')).pending);
@@ -114,19 +153,19 @@ $('export-previous').addEventListener('click',()=>void run(async()=>{
 }));
 $('backup-file').addEventListener('change',async()=>{
   const file=$('backup-file').files[0],version=++selectionVersion;
-  selected=null;$('confirm').checked=false;render();
+  selected=null;reviewProgress();$('confirm').checked=false;render();
   if(!file){$('selected-file').textContent='尚未選擇檔案。';return;}
   try{
     if(file.size>maxBytes)throw Error('size');
     const value=JSON.parse(await file.text());
-    if(!value||value.format!=='browser-platform-local-save-v1'||!Number.isSafeInteger(value.sourceRev)||value.sourceRev<0||
-      !value.doc||typeof value.doc!=='object'||Array.isArray(value.doc))throw Error('format');
     if(version!==selectionVersion)return;
-    selected=value;
+    validateBackup(value);
+    selected=value;reviewProgress();
     $('selected-file').textContent='備份版本：'+value.sourceRev+'；資料項目：'+Object.keys(value.doc).length;
     status('備份已讀取，尚未還原。');
   }catch{
     if(version!==selectionVersion)return;
+    selected=null;reviewProgress();
     $('selected-file').textContent='無法讀取此備份。';
     status('請選擇有效的 JSON 備份（最多 64 MiB）。');
   }

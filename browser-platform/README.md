@@ -110,11 +110,18 @@ other gameplay tabs first: logging in here replaces the current local session.
 There is no account registration on this page. Log in using an existing local
 preview profile; export the current document or the last pre-restore snapshot,
 or select a portable JSON backup up to 64 MiB. Import requires deliberate
-confirmation against the displayed revision. Refresh after a revision conflict
-and review the current version before confirming again. The page is a separate
-utility, not a playable game or a deployed GitHub Pages site. The regression
-runner serves it at a simulated repository subpath and exercises actual browser
-downloads and file input with synthetic data.
+confirmation after the file loads. Review the pending runs and the comparison
+of current and incoming character IDs. It lists removed characters, lower
+numeric levels, job or promotion changes and a missing account block. It
+does not compare every item, skill or currency. A confirmed import replaces
+the whole document. Refresh after a conflict and review again.
+
+Both the manager and import API validate the V1 envelope and JSON entries.
+If present, characters.v1 must be an array with unique nonempty string IDs
+and account.v1 must be an object. Unknown job names and extra fields inside
+the document are preserved verbatim. No validation runs on ordinary gameplay
+loads or exports through this utility. The regression runner exercises browser
+downloads and file input at a simulated repository subpath with synthetic data.
 
 ## Opt-in run lifecycle journal
 

@@ -121,6 +121,21 @@ try{
  check('restore rejects malformed document',(await send('local-backup','POST',{...importRequest,backup:{...exported.body,doc:{bad:'not-json'}}},localToken)).status===400);
  check('restore rejects extra credential fields',(await send('local-backup','POST',{...importRequest,backup:{...exported.body,session:'synthetic'}},localToken)).status===400);
  check('restore rejects stale revision',(await send('local-backup','POST',{...importRequest,rev:3},localToken)).status===409);
+ const {openLocalStore:inspectBackup}=await import('../browser-platform/local-store.mjs');
+ const inspection=await inspectBackup({name});
+ try{
+   const original=await inspection.read('local-profile');
+   for(const [field,value] of [
+     ['characters.v1',{}],['characters.v1',[null]],['characters.v1',[{id:''}]],
+     ['characters.v1',[{id:'a'},{id:'a'}]],['account.v1',null],['account.v1',[]]
+   ]){
+     const invalid={...exported.body,doc:{...exported.body.doc,[field]:JSON.stringify(value)}};
+     const reply=await send('local-backup','POST',{...importRequest,backup:invalid},localToken);
+     check('invalid backup rejected '+field+' '+JSON.stringify(value),reply.status===400&&reply.body.field===field);
+   }
+   check('invalid imports preserve previous snapshot, profile and receipt history',
+     JSON.stringify(await inspection.read('local-profile'))===JSON.stringify(original));
+ }finally{inspection.close();}
  const restored=await send('local-backup','POST',importRequest,localToken);
  check('restore advances current revision',restored.status===200&&restored.body.rev===5);
  const after=await send('save','GET',undefined,localToken);

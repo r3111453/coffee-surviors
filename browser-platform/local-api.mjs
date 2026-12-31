@@ -25,6 +25,28 @@ function validDoc(doc) {
   }
   return doc;
 }
+// Check the same envelope during file selection and at the write boundary.
+// Only inspect known V1 containers. Never normalize or reserialize the save.
+export function backupRoster(doc){
+  const rows=JSON.parse(doc['characters.v1']??'[]');
+  if(!Array.isArray(rows))fail(400,'bad',{field:'characters.v1'});
+  const roster=new Map();
+  for(const row of rows){
+    if(typeof row?.id!=='string'||!row.id||roster.has(row.id))fail(400,'bad',{field:'characters.v1'});
+    roster.set(row.id,row);
+  }
+  return roster;
+}
+export function validateBackup(snapshot){
+  if(!object(snapshot)||snapshot.format!==BACKUP_FORMAT||!Number.isSafeInteger(snapshot.sourceRev)||snapshot.sourceRev<0)
+    fail(400,'bad',{field:'backup.format'});
+  if(Object.keys(snapshot).some(k=>!['format','sourceRev','doc'].includes(k)))fail(400,'bad',{field:'backup.fields'});
+  const doc=validDoc(snapshot.doc);
+  backupRoster(doc);
+  if(Object.hasOwn(doc,'account.v1')&&!object(JSON.parse(doc['account.v1'])))
+    fail(400,'bad',{field:'account.v1'});
+  return doc;
+}
 const canonical = x => Array.isArray(x) ? '['+x.map(canonical).join(',')+']' :
   object(x) ? '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}' : JSON.stringify(x);
 function json(body,status=200) {
@@ -332,10 +354,7 @@ export async function createLocalApi({store, name, migrateDocument, nativeOperat
       if(!Number.isSafeInteger(b.rev)||b.rev<0)fail(400,'bad',{field:'save.revision'});
       if(typeof b.wid!=='string'||! /^[a-zA-Z0-9_-]{8,80}$/.test(b.wid))fail(400,'bad',{field:'save.writeId'});
       const snapshot=b.backup;
-      if(!object(snapshot)||snapshot.format!==BACKUP_FORMAT||!Number.isSafeInteger(snapshot.sourceRev)||snapshot.sourceRev<0)
-        fail(400,'bad',{field:'backup.format'});
-      if(Object.keys(snapshot).some(k=>!['format','sourceRev','doc'].includes(k)))fail(400,'bad',{field:'backup.fields'});
-      const doc=validDoc(snapshot.doc);
+      const doc=validateBackup(snapshot);
       const signature=await digest((promotion?'promotion-restore:':'backup-restore:')+canonical(b));
       return change(async old=>{
         await authorized(old,token);

@@ -204,6 +204,8 @@ async function backupManagerTest(browser,origin){
     const fileInput=page.locator('#backup-file');
     await fileInput.setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('not-json')});
     await waitStatus('有效的 JSON');assert.equal(await page.locator('#restore').isDisabled(),true);checked('invalid JSON cannot be restored');
+    assert.ok(await page.locator('#confirm').isDisabled());
+    checked('cannot confirm before a valid file has been reviewed');
     const imported={...exported,doc:{synthetic:'2'}};
     await fileInput.setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))});
     await waitStatus('尚未還原');assert.equal(await page.locator('#restore').isDisabled(),true);checked('restore requires explicit confirmation');
@@ -258,6 +260,37 @@ async function backupManagerTest(browser,origin){
     assert.deepEqual((await readDownload('#export-current')).doc,imported.doc);checked('restored document exported exactly');
     const previous=await readDownload('#export-previous');
     assert.deepEqual(previous,{format:exported.format,sourceRev:2,doc:{synthetic:'3'}});checked('prior snapshot is downloadable');
+    const review=page.locator('#progress-review');
+    const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({...exported,doc}))});
+    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42},
+      {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
+    const original={'characters.v1':JSON.stringify(roster),'account.v1':'{"inventory":[]}'};
+    await selectDoc(original);await waitStatus('尚未還原');
+    await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
+    assert.equal(await review.textContent(),'');
+    const candidate={'characters.v1':JSON.stringify([
+      {...roster[1],id:'other'},{...roster[0],job:'future',level:76,jobLevel:12,skills:{opaque:5}}
+    ]),'future.v4':'{ "opaque": 1 }'};
+    await selectDoc(candidate);await waitStatus('尚未還原');
+    const message=await review.textContent();
+    for(const phrase of ['缺少目前的帳號資料','目前 2 人，備份 2 人','還原後將移除：乙',
+      '<b>甲</b>（角色等級 90 → 76）','職業等級 42 → 12','職業或轉職狀態不同：<b>甲</b>'])
+      assert.ok(message.includes(phrase),phrase);
+    assert.equal(await review.locator('b').count(),0);
+    checked('equal-size rosters compared by ID, names rendered as text and job, account and level changes shown');
+    await page.locator('#confirm').check();
+    await selectDoc({'characters.v1':JSON.stringify([roster[0],roster[0]])});await waitStatus('有效的 JSON');
+    assert.equal(await review.textContent(),'');
+    assert.ok(await page.locator('#restore').isDisabled());
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual((await readDownload('#export-previous')).doc,imported.doc);
+    checked('duplicate IDs clear preview and approval without replacing either backup');
+    await selectDoc(candidate);await waitStatus('尚未還原');
+    await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
+    assert.deepEqual((await readDownload('#export-current')).doc,candidate);
+    assert.deepEqual((await readDownload('#export-previous')).doc,original);
+    checked('confirmed replacement preserves unknown jobs, skill data, original formatting and exact rollback');
     await page.locator('#sign-out').click();await waitStatus('已登出');assert.equal(await page.locator('#manager').isHidden(),true);checked('logout hides document controls');
     assert.ok(network.every(url=>url.startsWith(origin+'/coffee-surviors/offline-api/')||url===origin+'/favicon.ico'||url.startsWith('blob:')));checked('manager uses no remote or HTTP API requests');
     console.log('backup-manager: '+JSON.stringify({passed:checks.length,checks},null,2));
