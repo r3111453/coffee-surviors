@@ -314,8 +314,25 @@ export async function preflightShipWeapons({store,revision,execute}){
   check(runs.every(r=>r.state==='done'||r.state==='cancelled'));
   const chars=[...roster(doc).values()];
   const stage='sunken_story';
-  const pending=chars.filter(c=>Array.isArray(c.stagesCleared)&&c.stagesCleared.includes(stage)&&
-    !Object.hasOwn(c,'storyWeapon')&&!Object.hasOwn(c,'storyWeaponIds'));
+  // A half-written claim is not a clean no-op. Never let native loading
+  // reinterpret false/empty markers as permission to grant another weapon.
+  const pending=[];
+  for(const c of chars){
+    const cleared=Array.isArray(c.stagesCleared)&&c.stagesCleared.includes(stage);
+    if(Object.hasOwn(c,'storyWeapon')||Object.hasOwn(c,'storyWeaponIds')){
+      check(cleared&&c.storyWeapon===true&&Array.isArray(c.storyWeaponIds)&&
+        c.storyWeaponIds.length===1&&Number.isSafeInteger(c.storyWeaponIds[0])&&c.storyWeaponIds[0]>0);
+    }else if(cleared)pending.push(c);
+  }
+  // A portable restore can replace the roster without the profile ledger.
+  // Keep a sold weapon sold, but reject a different claim for the same ID.
+  if(Object.hasOwn(profile,'shipBackfillV1')){
+    const claims=indexed(profile.shipBackfillV1.claims,'char');
+    for(const c of chars){
+      const receipt=claims.get(c.id);
+      if(receipt)check(same(c.storyWeaponIds,[receipt.itemId]));
+    }
+  }
   if(!pending.length)return {rev,count:0};
   // Do not rotate the original backup or reissue after restoring an old doc.
   check(!Object.hasOwn(profile,'shipBackfillV1'));
@@ -332,19 +349,26 @@ export async function preflightShipWeapons({store,revision,execute}){
       body:{op:'storyOffers',char:c.id,stage}});
     check(result.version===1&&result.offers.length>0&&
       result.offers.every(o=>Number.isSafeInteger(o.id)&&!existing.has(o.id)));
-    expected.set(c.id,result.offers[0].id);
+    expected.set(c.id,result.offers[0]);
   }
   const load=async input=>(await execute({doc:{...input},body:{op:'normalizeLoad'}})).doc;
   const next=await load(doc);
   const updated=chars.map(c=>expected.has(c.id)?
-    {...c,storyWeapon:true,storyWeaponIds:[expected.get(c.id)]}:c);
+    {...c,storyWeapon:true,storyWeaponIds:[expected.get(c.id).id]}:c);
   const bag=JSON.parse(next['account.v1']).inventory;
   const added=bag.slice(ids.size);
   check(added.length===pending.length);
   indexed(bag,'uid');
   const claims=pending.map((c,i)=>{
-    const {itemId,uid}=added[i];
-    check(itemId===expected.get(c.id));
+    // Offers and normalizeLoad roll independently. Compare the fixed
+    // properties and affix structure without replacing the actual roll.
+    const offer=expected.get(c.id);
+    const {itemId,uid,affixes}=added[i];
+    check(/^[a-zA-Z0-9_-]{1,80}$/.test(uid)&&Array.isArray(affixes)&&
+      affixes.length===offer.affixes.length&&affixes.every(a=>a&&typeof a.stat==='string'&&
+        a.stat.length&&Number.isFinite(a.value)&&same(a,{stat:a.stat,value:a.value})));
+    check(same(added[i],{uid,itemId:offer.id,cards:[null,null],quality:offer.quality,
+      affixes,ilvl:offer.ilvl,tier:offer.tier,isNew:true}));
     return {char:c.id,itemId,uid};
   });
   check(same(JSON.parse(next['characters.v1']),updated));

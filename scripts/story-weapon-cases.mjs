@@ -49,7 +49,7 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
   const journal=createStoryJournal({nativeTransaction,jobs,rules,jobRules:{}});
   const load=doc=>nativeTransaction(doc,{op:'normalizeLoad'}).doc;
   const bag=doc=>JSON.parse(doc['account.v1']).inventory;
-  let count=0;
+  let count=0,ambiguous=0,invalidGear=0;
   for(const {before,char,stage,promotion} of fixtures){
     const [active]=JSON.parse(before['characters.v1']);
     const idle={...active,id:'legacy',slot:1,equipped:{},stagesCleared:['sunken_story'],future:{keep:1}};
@@ -71,6 +71,18 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
     const attempt=(run=execute)=>preflightShipWeapons({store,revision:row.revision,execute:run});
     const receipt={state:'done',context:{kind:'story-v1',stage:'sunken_story',character_id:idle.id},
       settleReply:{storyItems:[weapon]}};
+    // Include no-op paths: a partial marker on its own used to look clean.
+    for(const fields of [{storyWeapon:true},{storyWeaponIds:[weapon.itemId]},
+      {storyWeapon:false,storyWeaponIds:[]},{storyWeapon:true,storyWeaponIds:[null]},
+      {storyWeapon:true,storyWeaponIds:[weapon.itemId,weapon.itemId]},
+      {storyWeapon:true,storyWeaponIds:[weapon.itemId],stagesCleared:[]}]){
+      row.value.doc={...raw,'characters.v1':JSON.stringify([active,{...idle,...fields}])};
+      const beforeCheck=structuredClone(row);
+      await assert.rejects(attempt(()=>assert.fail('unexpected native call')),/invalidStoryRun/);
+      assert.deepEqual(row,beforeCheck);
+      ambiguous++;
+    }
+    row.value.doc=raw;
     row.value.runs=[receipt];
     await assert.rejects(attempt(),/invalidStoryRun/);
     row.value.runs=[];
@@ -86,12 +98,40 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
         return result;
       }),/invalidStoryRun/);
     }
+    for(const edit of [{quality:weapon.quality+1},{tier:weapon.tier+1},{ilvl:weapon.ilvl+1},
+      {cards:[1,null]},{refine:9},{affixes:[]},{uid:'bad uid'},
+      {affixes:weapon.affixes.map(a=>({...a,value:null}))}]){
+      await assert.rejects(attempt(input=>{
+        const result=execute(input);
+        if(input.body.op==='normalizeLoad'){
+          const account=JSON.parse(result.doc['account.v1']);
+          Object.assign(account.inventory.at(-1),edit);
+          result.doc['account.v1']=JSON.stringify(account);
+        }
+        return result;
+      }),/invalidStoryRun/);
+      invalidGear++;
+    }
+    assert.deepEqual(row.value.doc,original);
     assert.equal(row.revision,4);
     assert.deepEqual(await attempt(),{rev:3,count:1});
     assert.deepEqual(row.value.shipBackfillV1.snapshot.doc,original);
     assert.deepEqual(row.value.shipBackfillV1.claims,[{char:idle.id,itemId:weapon.itemId,
       uid:bag(row.value.doc).at(-1).uid}]);
     assert.deepEqual(await attempt(),{rev:3,count:0});
+    const saved=structuredClone(row);
+    const chars=JSON.parse(row.value.doc['characters.v1']);
+    chars[1].storyWeaponIds=[weapon.itemId+1];
+    row.value.doc['characters.v1']=JSON.stringify(chars);
+    await assert.rejects(attempt(),/invalidStoryRun/);
+    row=structuredClone(saved);
+    // A missing item alone is not evidence of a missing reward.
+    const account=JSON.parse(row.value.doc['account.v1']);
+    account.inventory.pop();
+    row.value.doc['account.v1']=JSON.stringify(account);
+    assert.deepEqual(await attempt(),{rev:3,count:0});
+    assert.equal(row.revision,5);
+    row=saved;
     assert.equal(row.revision,5);
     assert.deepEqual(row.value.future,{keep:true});
     const id='legacy-ship';
@@ -113,5 +153,6 @@ export async function checkLegacyShipLoad({fixtures,nativeTransaction,finish,job
     assert.deepEqual(bag(load(next.doc)),bag(next.doc));
     count++;
   }
+  console.log('PASS: '+ambiguous+' ambiguous ship markers and '+invalidGear+' malformed grants rejected');
   console.log('PASS: '+count+' backed-up legacy idle ship grants isolated from active story rewards');
 }

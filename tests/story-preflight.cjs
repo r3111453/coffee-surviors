@@ -63,6 +63,27 @@ module.exports=async function checkPreflight(page,{before,char}){
       await other.write(key,6,{...saved.value,rev:8,doc:snapshot.doc});
       await reject(7);
       check((await read()).revision===7&&equal((await read()).value.doc,doc),'restore replay');
+      const changed=JSON.parse(saved.value.doc['characters.v1']);
+      changed[1].storyWeaponIds=[items[1].itemId+1];
+      const mismatch={...saved.value,rev:9,doc:{...saved.value.doc,'characters.v1':JSON.stringify(changed)}};
+      await other.write(key,7,mismatch);
+      await reject(8);
+      check(equal((await read()).value,mismatch),'conflicting receipt overwritten');
+      const partial={...profile,doc:{...doc,'characters.v1':JSON.stringify([{...c,storyWeapon:true}])}};
+      await other.write(key,8,partial);
+      await reject(9);
+      check(equal((await read()).value,partial),'partial marker overwritten');
+      await other.write(key,9,profile);
+      await reject(10,async input=>{
+        const result=await execute(input);
+        if(input.body.op==='normalizeLoad'){
+          const a=JSON.parse(result.doc['account.v1']);
+          a.inventory.at(-1).cards[0]=1;
+          result.doc['account.v1']=JSON.stringify(a);
+        }
+        return result;
+      });
+      check((await read()).revision===10&&equal((await read()).value,profile),'partial batch written');
     }finally{
       store.close();other.close();indexedDB.deleteDatabase(name);
     }
