@@ -1,3 +1,4 @@
+import {checkStoryReports} from './story-report-cases.mjs';
 import {checkStoryExtensions} from './story-extension-cases.mjs';
 import {checkStoryWeapons,checkLegacyShipLoad} from './story-weapon-cases.mjs';
 import {checkStoryRoster} from './story-roster-cases.mjs';
@@ -14,7 +15,7 @@ const project=process.argv.includes('--project');
 if(!project){
   mkdirSync(resolve(root,'var'),{recursive:true});
   const source=readFileSync(resolve(root,'native-engine.mjs'),'utf8').replaceAll('"./client/build/','"../client/build/');
-  writeFileSync(resolve(root,'var/story-test-engine.mjs'),source+'\nexport const storyTest={RI:OI,ng:cg,Fu:Uu,js:js,Wc:Jc,qw:Rw,Ew:Aw,$w:Tw,q3:R3};\n');
+  writeFileSync(resolve(root,'var/story-test-engine.mjs'),source+'\nexport const storyTest={XP:Iw,RI:OI,ng:cg,Fu:Uu,js:js,Wc:Jc,qw:Rw,Ew:Aw,$w:Tw,q3:R3};\n');
 }
 const {storyTest:p,nativeTransaction}=await import(pathToFileURL(resolve(root,'var/story-test-engine.mjs')));
 function finish(input){
@@ -22,7 +23,12 @@ function finish(input){
   const loot=input.win===false?[]:structuredClone(input.offers??p.q3(c,stage)).slice(0,1);
   if(input.promotion&&input.win!==false)assert.equal(p.Ew(c,input.promotion),true,'Original promotion must accept the requested job');
   for(const item of loot)p.$w(c,item.id);
-  p.qw(c,{stage,win:input.win!==false,time:input.skip?0:(input.time??1),level:1,kills:input.skip?0:1,mvps:input.win===false&&!input.bossDefeated?[]:[stage==='prt_castle'?'high_orc':'drake'],loot,cards:[],eggs:[],baseExp:input.baseExp??0,jobExp:input.jobExp??0,killsBy:input.skip?{}:{[stage==='prt_castle'?'high_orc':'drake']:1},...input.skip?{skipped:true}:{}});
+  const boss=stage==='prt_castle'?'high_orc':'drake';
+  const killsBy=input.killsBy??(input.skip?{}:{[boss]:1});
+  p.qw(c,{stage,win:input.win!==false,time:input.skip?0:(input.time??1),level:input.runLevel??1,
+    kills:Object.values(killsBy).reduce((a,b)=>a+b,0),killsBy,
+    mvps:input.win===false&&!input.bossDefeated?[]:[boss],loot,cards:[],eggs:[],
+    baseExp:input.baseExp??0,jobExp:input.jobExp??0,...input.skip?{skipped:true}:{}});
   return p.Wc();
 }
 if(project){
@@ -47,6 +53,7 @@ for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_c
   fixtures.push({stage,job:job.id,gender,promotion,char:c.id,before});
 }
 assert.equal(fixtures.length,46);
+const reports=checkStoryReports({fixtures,nativeTransaction,finish,rules,XP:p.XP});
 await checkStoryExtensions({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 await checkLegacyShipLoad({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 checkStoryWeapons({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
@@ -75,6 +82,7 @@ for(const stage of ['sunken_story','prt_castle']){
   assert.deepEqual(repaired.items,[]);
   assert.deepEqual(JSON.parse(repaired.doc['characters.v1'])[0].record,record.record);
 }
+writeFileSync(resolve(root,'var/story-reports.json'),JSON.stringify(reports));
 writeFileSync(resolve(root,'var/story-fixtures.json'),JSON.stringify(fixtures));
 console.log('PASS: 18 ship and 28 castle original reward/settlement paths; canonical items accepted by both authoritative validators');
 process.exit(0);

@@ -12,6 +12,24 @@ module.exports=async function checkStories({page,run,root}){
     const {runNativeWorker}=await import('/client/offline-api/native-worker-client.mjs');
     window.story=(action,args)=>runNativeWorker({action,args,jobs},{workerUrl:'/qa-story.mjs'});
   },jobs);
+  const reports=JSON.parse(fs.readFileSync(path.join(root,'var/story-reports.json')));
+  assert.equal(reports.length,46);
+  const browserDocs=await page.evaluate(async reports=>{
+    const docs=[];
+    for(const {args:input,report} of reports){
+      const {next}=await window.story('settleReported',{input,report});
+      docs.push(next.doc);
+      try{
+        await window.story('settleReported',{input,report:{...report,baseExp:report.baseExp+1}});
+      }catch(error){
+        if(error.message==='invalidStoryRun')continue;
+        throw error;
+      }
+      throw Error('worker accepted an extra point of experience');
+    }
+    return docs;
+  },reports.map(({args,report})=>({args,report})));
+  assert.deepEqual(browserDocs,reports.map(r=>r.saved));
   await require('./story-preflight.cjs')(page,cases[0]);
   const opened=await page.evaluate(async cases=>{
     const out=[];

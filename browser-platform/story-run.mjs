@@ -36,7 +36,7 @@ function preserveProgress(old,current,counters,collections){
 // Native achievements can be initialized from the roster *after* recording
 // this fight, then incremented again. Reconcile only that precise fallback.
 // Existing totals (including retired characters) always take precedence.
-function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
+function reconcileStoryStats(before,old,updated,prior,achieved,kills,results,credits){
   const count=n=>{check(Number.isSafeInteger(n)&&n>=0);return n};
   const roster=[...before.values()].filter(c=>c.id!=='dev');
   check(old.id!=='dev');
@@ -64,6 +64,20 @@ function reconcileStoryStats(before,old,updated,prior,achieved,kills,results){
   // wa seeds all roster MVPs even when a legacy account lacks a kills map.
   // Iterating results alone would accept an omitted entry or a zero first kill.
   for(const id of [...known,...fresh])check(Object.hasOwn(results,id)&&count(results[id])>=1);
+
+  if(credits){
+    // Native wa can seed the newly defeated MVP before SI records it.
+    // Correct only this exact surplus. No other monster can substitute.
+    for(const id of new Set([...Object.keys(results),...credits.keys()])){
+      const base=Math.max(count(kills[id]??0),known.has(id)?1:0);
+      const target=count(base+(credits.get(id)??0));
+      if(count(results[id])===target)continue;
+      check(fresh.has(id)&&credits.has(id)&&results[id]===target+1);
+      results[id]=target;
+      corrected=true;
+    }
+    return corrected;
+  }
 
   let sum=0;
   for(const [id,value] of Object.entries(results)){
@@ -152,9 +166,54 @@ function checkGrowth(level,xp,cap,required){
   }
 }
 
+// SI awards one achievement for a scripted MVP missing from killsBy.
+// That entry does not contribute to the kill counter or to character XP.
+// Use only a host-captured report, never the proposed save as its source.
+function checkReport(report,old,updated,stage,rules,jobs){
+  const {kills,killsBy,mvps,level,time,win,baseExp,jobExp}=report;
+  check(report.stage===stage&&typeof win==='boolean'&&Number.isFinite(time)&&time>=0);
+  check(Number.isSafeInteger(level)&&level>0&&Number.isSafeInteger(kills)&&kills>=0);
+  check(killsBy&&typeof killsBy==='object'&&!Array.isArray(killsBy)&&Array.isArray(mvps));
+  const credits=new Map();
+  let sum=0;
+  for(const [id,n] of Object.entries(killsBy)){
+    check(Object.hasOwn(rules.bw,id)&&Number.isSafeInteger(n)&&n>0);
+    credits.set(id,n);
+    sum+=n;
+  }
+  check(sum===kills&&new Set(mvps).size===mvps.length);
+  const bosses=rules.c5[stage].bosses.map(b=>b.id);
+  for(const id of mvps){
+    check(bosses.includes(id));
+    if(!credits.has(id))credits.set(id,1);
+  }
+  if(win)check(mvps.includes(bosses.at(-1)));
+  const prior=old.record??{},record=updated.record;
+  check(record.totalKills===(prior.totalKills??0)+kills&&record.wins===(prior.wins??0)+Number(win));
+  check(record.totalTime===(prior.totalTime??0)+Math.floor(time));
+  check(record.bestLevel===Math.max(prior.bestLevel??0,level));
+  function verify(start,xp,gain,cap,required,end,remainder){
+    check(Number.isFinite(gain)&&gain>=0&&Number.isSafeInteger(Math.round(gain)));
+    checkGrowth(start,xp,cap,required);
+    xp+=Math.round(gain);
+    check(Number.isSafeInteger(xp));
+    while(start<cap&&xp>=required(start))xp-=required(start++);
+    check(end===start&&remainder===(start===cap?0:xp));
+  }
+  verify(old.level,old.exp,baseExp,rules.ci,rules.ck,updated.level,updated.exp);
+  // Aw runs before Rw. A new promotion starts at Job 1 and Rw discards
+  // Job XP when the promotion flag is present.
+  const promoted=old.job!==updated.job;
+  const rank=jobs.find(j=>j.id===updated.job).rank??1;
+  check(Number.isFinite(jobExp)&&jobExp>=0);
+  verify(promoted?1:old.jobLevel,promoted?0:old.jobExp,
+    promoted||updated.promotion?0:jobExp,rules.cy[rank],rules.cn,updated.jobLevel,updated.jobExp);
+  return credits;
+}
+
 // Story runs cannot sell, consume, refine, or reassign existing gear. Only
 // accept the native validator's new items. Keep unrelated save entries intact.
-function protect(doc,next,char,stage,items,jobs,rules){
+function protect(doc,next,char,stage,items,jobs,rules,report){
   const before=roster(doc),after=roster(next);
   check(before.size===after.size&&before.has(char)&&after.has(char));
   for(const [id,c] of before)if(id!==char)check(same(c,after.get(id)));
@@ -191,7 +250,8 @@ function protect(doc,next,char,stage,items,jobs,rules){
   const {kills={},...prior}=JSON.parse(doc['achievements.v1']??'{}');
   const {kills:results={},...achieved}=JSON.parse(next['achievements.v1']??'{}');
   check(results&&typeof results==='object'&&!Array.isArray(results));
-  if(reconcileStoryStats(before,old,updated,prior,achieved,kills,results))
+  const credits=report&&checkReport(report,old,updated,stage,rules,jobs);
+  if(reconcileStoryStats(before,old,updated,prior,achieved,kills,results,credits))
     next['achievements.v1']=JSON.stringify({kills:results,...achieved});
   preserveProgress(kills,results,Object.keys(kills),[]);
   checkAchievements(after,updated,prior,achieved,jobs);
@@ -234,7 +294,7 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs,rules}){
     const context={kind:'story-v1',id,stage,character_id:char,started:now,rev:profile.rev,offer};
     return {context,reply:{run:id,storyOffersVersion:1,storyOffers:structuredClone(offer.offers)}};
   }
-  function settle({profile,id,next,now}){
+  function commit({profile,id,next,now},report){
     const entries=profile.runs.filter(r=>r.id===id);
     check(entries.length===1&&entries[0].state==='open');
     const [entry]=entries,ctx=entry.context;
@@ -243,7 +303,7 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs,rules}){
     const result=nativeTransaction(profile.doc,{op:'storyValidate',char,stage,offer,next,
       elapsed:(now-ctx.started)/1000,skip:false,consumed:claimed(profile.runs,char,stage)});
     check(result.storyGrantsVersion===1&&Array.isArray(result.items));
-    protect(profile.doc,result.doc,char,stage,result.items,jobs,rules);
+    protect(profile.doc,result.doc,char,stage,result.items,jobs,rules,report);
     check(nativeTransaction(profile.doc,{op:'secondJobsValidate',next:result.doc,jobRules,
       castle:stage==='prt_castle',growth:true,storyItems:result.items}).ok===true);
     const reply={storyItems:result.items};
@@ -251,7 +311,11 @@ export function createStoryJournal({nativeTransaction,jobRules,jobs,rules}){
     const runs=profile.runs.map(r=>r===entry?{...r,state:'done',settleReply:reply}:r);
     return {next:{...profile,runs,doc:result.doc,rev:profile.rev+1},reply};
   }
-  return {open,settle};
+  function settleReported(args,report){
+    check(report&&report.run===args.id&&report.char===args.profile.runs.find(r=>r.id===args.id)?.context.character_id);
+    return commit(args,report);
+  }
+  return {open,settle:args=>commit(args),settleReported};
 }
 
 // Native wa serializes a fixed set of achievement fields. Reattach only

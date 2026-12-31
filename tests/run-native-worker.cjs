@@ -46,7 +46,8 @@ async function main(){
          try{
            const {action,args}=data;
            const result=action==='shipProbe'&&['storyOffers','normalizeLoad'].includes(args.body.op)?
-             nativeTransaction(args.doc,args.body):journal[action](args);
+             nativeTransaction(args.doc,args.body):
+             action==='settleReported'?journal.settleReported(args.input,args.report):journal[action](args);
            self.postMessage({ok:true,result});
          }
          catch(error){self.postMessage({ok:false,error:error.field??error.message})}
