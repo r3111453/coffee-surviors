@@ -229,6 +229,22 @@ function reviewGrowth(c,next,label,{lower,xp,uncertain}){
   }
   if(unknown)uncertain.push(label);
 }
+// Compare allocated base attributes independently. A higher total or
+// changed gear says nothing about which parts of a build will survive.
+const attributes={str:'力量 STR',agi:'敏捷 AGI',vit:'體質 VIT',int:'智力 INT',dex:'靈巧 DEX',luk:'幸運 LUK'};
+function reviewStats(c,next,label,{drops,uncertain}){
+  if(c.stats===undefined&&next.stats===undefined)return;
+  const valid=value=>Number.isSafeInteger(value)&&value>=1;
+  const changes=[];
+  let unknown=false;
+  for(const [key,name] of Object.entries(attributes)){
+    const before=c.stats?.[key],after=next.stats?.[key];
+    if(!valid(before)||!valid(after)){unknown=true;continue;}
+    if(after<before)changes.push(name+' '+before+' → '+after);
+  }
+  if(changes.length)drops.push(label+'（'+changes.join('、')+'）');
+  if(unknown)uncertain.push(label);
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
@@ -242,6 +258,7 @@ function reviewProgress(){
   if(existing){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
     const missing=[],changed=[],gear=[];
+    const stats={drops:[],uncertain:[]};
     const growth={lower:[],xp:[],uncertain:[]};
     const specs=[],losses=[],unknown=[];
     const clears=[],bosses=[],unknownHistory=[];
@@ -250,6 +267,7 @@ function reviewProgress(){
       const label=typeof c.name==='string'&&c.name?c.name:id;
       if(!next){missing.push(label);continue;}
       reviewGrowth(c,next,label,growth);
+      reviewStats(c,next,label,stats);
       const slots=new Set([...Object.keys(c.equipped??{}),...Object.keys(next.equipped??{})]);
       for(const slot of slots){
         if((c.equipped?.[slot]??null)!==(next.equipped?.[slot]??null)){
@@ -271,6 +289,8 @@ function reviewProgress(){
     if(growth.lower.length)lines.push('等級降低：'+growth.lower.join('、')+'。');
     if(growth.xp.length)lines.push('同級經驗值降低：'+growth.xp.join('、')+'。');
     if(growth.uncertain.length)lines.push('無法完整比對等級或經驗值：'+growth.uncertain.join('、')+'。請先匯出目前存檔。');
+    if(stats.drops.length)lines.push('基本素質降低：'+stats.drops.join('、')+'。');
+    if(stats.uncertain.length)lines.push('無法完整比對基本素質：'+stats.uncertain.join('、')+'。請先匯出目前存檔。');
     if(gear.length)lines.push('穿戴配置不同：'+gear.join('、')+'。');
     if(specs.length)lines.push('專精不同：'+specs.join('、')+'。');
     if(losses.length)lines.push('天賦降低或移除：'+losses.join('、')+'。');

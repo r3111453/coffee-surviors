@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 const attacker=process.argv.includes('--attacker');
 if(attacker||process.argv.includes('--defender')){
   const [c]=JSON.parse(readFileSync(0,'utf8'));
-  assert.ok(['swordsman','acolyte'].includes(c.job));
+  assert.ok(['swordsman','acolyte','thief'].includes(c.job));
   Object.assign(c.stats,attacker?{str:90,vit:20}:{vit:80,str:58});
   assert.ok(rules.cr(c.level,c.stats)>=0);
   if(attacker){

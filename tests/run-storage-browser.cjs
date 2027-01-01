@@ -263,7 +263,8 @@ async function backupManagerTest(browser,origin){
     const review=page.locator('#progress-review');
     const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
-    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,exp:1234,jobLevel:42,jobExp:567,equipped:{weapon:'blade'},
+    const stats={str:60,agi:15,vit:35,int:2,dex:21,luk:4,extension:{keep:1}};
+    const roster=[{id:'a',name:'<b>甲</b>',stats,job:'knight',level:90,exp:1234,jobLevel:42,jobExp:567,equipped:{weapon:'blade'},
       stagesCleared:['prontera','prt_castle'],mvpsDefeated:['drake','high_orc'],
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
@@ -352,6 +353,22 @@ async function backupManagerTest(browser,origin){
       assert.ok(await page.locator('#restore').isDisabled());
       return review.textContent();
     };
+    await page.locator('#confirm').check();
+    const previousBeforeStats=await readDownload('#export-previous');
+    const shiftedStats=await compareBuild({stats:{...stats,str:55,agi:20,vit:34,luk:5}});
+    assert.ok(shiftedStats.includes('基本素質降低：<b>甲</b>（力量 STR 60 → 55、體質 VIT 35 → 34）。'),shiftedStats);
+    assert.equal(await review.locator('b').count(),0);
+    assert.doesNotMatch(await compareBuild({stats:{...stats,dex:25}}),/基本素質/);
+    assert.doesNotMatch(await compareBuild({}),/基本素質/);
+    for(const invalid of [undefined,null,[],{...stats,int:'2'},{...stats,luk:0},{...stats,agi:1.5}]){
+      assert.ok((await compareBuild({stats:invalid})).includes('無法完整比對基本素質：<b>甲</b>。'));
+    }
+    const partial=await compareBuild({stats:{dex:20}});
+    assert.match(partial,/靈巧 DEX 21 → 20/);
+    assert.match(partial,/無法完整比對基本素質/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual(await readDownload('#export-previous'),previousBeforeStats);
+    checked('base stat reductions survive offsetting gains and partial data without rotating either save');
     await page.locator('#confirm').check();
     const rollback=await compareBuild({exp:1233,jobExp:0});
     assert.ok(rollback.includes('角色經驗值 1234 → 1233'),rollback);
