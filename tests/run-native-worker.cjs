@@ -66,7 +66,8 @@ async function main(){
  let browser;
  try{
    browser=await chromium.launch({headless:true});
-   const page=await browser.newPage();
+   const testContext=await browser.newContext();
+   const page=await testContext.newPage();
    page.on('pageerror',e=>console.error('page:',e.message));
    await page.goto('http://127.0.0.1:'+server.address().port);
    const checks=[];
@@ -150,6 +151,7 @@ async function main(){
    await require('./story-journal.cjs')({page,run,root});
    checks.push('14 castle promotions, 42 starting and 42 follow-up skill effects without media, gates, relogins, choices and upgrade prerequisites');
    checks.push('18 ship and 28 castle story journals persist native grants and reject replay, stale or altered saves');
+   checks.push('ship and castle recover after autosave conflicts, cross-tab cancellation and fresh settlement');
    checks.push('authenticated story saves bind run and session, preserve ordinary runs and reject duplicate or racing writes');
    // Start from the original castle settlement, then exercise all 42
    // specializations through the browser API with disposable saves.

@@ -31,7 +31,7 @@ module.exports=async function storyApi({page,run,cases,project}){
     });
   });
   if(combat.length!==42)throw Error('check second job coverage');
-  for(const [i,mode,branch,talent,skill,advanced] of [...combat,[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss']]){
+  for(const [i,mode,branch,talent,skill,advanced] of [...combat,[0,'ship'],[18,'castle'],[19,'loss'],[1,'race'],[20,'login'],[21,'prior'],[2,'partial'],[22,'sharedLoss'],[0,'recover'],[18,'recover']]){
     const {stage,char,promotion,before,job}=structuredClone(cases[i]);
     if(mode==='combat'){
       const [c]=JSON.parse(before['characters.v1']);
@@ -73,7 +73,7 @@ module.exports=async function storyApi({page,run,cases,project}){
       const name='story-api-'+crypto.randomUUID(),store=await openLocalStore({name});
       const credentials={name:'storyqa',password:crypto.randomUUID()};
       let token,clock=1000,api;
-      const state=window.storyTest={store,credentials};
+      const state=window.storyTest={store,credentials,name,disconnect:()=>api.close()};
       const check=state.check=(ok,label)=>{if(!ok)throw Error(label)};
       const options={name,runLifecycle:createSoloRunLifecycle({execute:runNativeWorker}),
         validateDocument:(doc,next)=>runNativeWorker({doc,body:{op:'secondJobsValidate',next,jobRules:environment.settings.jobs},talents}),
@@ -121,6 +121,11 @@ module.exports=async function storyApi({page,run,cases,project}){
     },{contract,stage,char,before});
     const [doc]=project([{char,stage,promotion,doc:before,offers,win:mode!=='loss'&&mode!=='sharedLoss',bossDefeated:true,
       time:mode==='castle'?10:1,baseExp:mode==='castle'?25:0}]);
+    if(mode==='recover'){
+      try{await require('./story-reentry.cjs')(page,doc,promotion,job)}
+      finally{await page.evaluate(()=>{window.storyTest.close();delete window.storyTest})}
+      continue;
+    }
     await page.evaluate(async({doc,job,mode,stage,before,promotion,branch,talent,skill,advanced})=>{
       const t=window.storyTest,{id,open,send,store,check}=t;
       const read=()=>store.read('local-profile');
