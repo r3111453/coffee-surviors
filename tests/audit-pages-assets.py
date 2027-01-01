@@ -16,8 +16,29 @@ def equipment_paths(value):
         raise ValueError('Invalid equipment reference')
 
 
-def audit_art(root, found, jobs):
+def check_job_art(assets, catalog):
+    # File existence alone cannot detect a missing lookup or two swapped IDs.
+    # Female bard uses the dancer icon but keeps the shared job ID for bodies.
+    icons = {row['icon'] for row in [*catalog['jobs'], *catalog['nodes'].values()]}
+    for job in catalog['jobs']:
+        key = job['id']
+        if key == 'bard':
+            icons.add('job_dancer')
+        for gender in ('m', 'f'):
+            part = assets['characters']['bodies'].get(key, {}).get(gender, {})
+            if part.get('json') != f'parts/body_{key}_{gender}.json':
+                raise ValueError(f'Incorrect body mapping: {key}/{gender}')
+    for icon in sorted(icons):
+        if assets['icons'].get(icon) != f'icons/{icon}.png':
+            raise ValueError(f'Incorrect icon mapping: {icon}')
+    return {f'assets/icons/{icon}.png' for icon in icons}
+
+
+def audit_art(root, found, catalog):
     assets = json.loads((root / 'assets/manifest.json').read_bytes())
+    icons = check_job_art(assets, catalog)
+    if icons - found:
+        raise ValueError(f'Missing job or talent icon: {min(icons - found)}')
     for group in ('icons', 'sounds', 'bgm', 'maps', 'str', 'fxTextures'):
         for key, name in assets[group].items():
             if 'assets/' + name not in found:
@@ -28,7 +49,7 @@ def audit_art(root, found, jobs):
                 raise ValueError(f'Missing {group} image {key}: {row[field]}')
 
     characters = assets['characters']
-    parts = [characters['bodies'][job['id']][gender] for job in jobs for gender in ('m', 'f')]
+    parts = [characters['bodies'][job['id']][gender] for job in catalog['jobs'] for gender in ('m', 'f')]
     for gender in ('m', 'f'):
         heads = characters['heads'][gender]
         if '1' not in heads:
@@ -70,6 +91,10 @@ def audit_art(root, found, jobs):
                 raise ValueError(f'Missing offline {kind} metadata: {path}')
             atlas = json.loads((root / path).read_bytes())
             prefix = path.rsplit('/', 1)[0] + '/'
+            if kind == 'character' and name.startswith('parts/body_'):
+                stem = Path(name).stem
+                if atlas['image'] != stem + '.png' or atlas['palette'] != stem + '.pal.png':
+                    raise ValueError(f'Incorrect body image or palette: {path}')
             width, height = dimensions(prefix + atlas['image'])
             if kind != 'sprite':
                 colors, rows = dimensions(prefix + atlas['palette'])
@@ -102,6 +127,8 @@ def audit_art(root, found, jobs):
                             raise ValueError(f'Invalid {action} frame {index}: {path}')
                         references += 1
         print(f'PASS: {len(entries)} {kind} atlases, {frames} frames, {references} references, {hidden} hidden')
+
+    return icons
 
 
 def audit(root, catalog):
@@ -136,10 +163,7 @@ def audit(root, catalog):
 
     # Check references even when both manifest and disk omit the same icon.
     refs = [*catalog['jobs'], *catalog['nodes'].values()]
-    icons = {f"assets/icons/{row['icon']}.png" for row in refs}
-    if icons - found:
-        raise ValueError(f'Missing job or talent icon: {min(icons - found)}')
-    audit_art(root, found, catalog['jobs'])
+    icons = audit_art(root, found, catalog)
     print(f'PASS: {len(found)} files, {total} bytes, {len(refs)} job and talent references, {len(icons)} icon paths')
 
 

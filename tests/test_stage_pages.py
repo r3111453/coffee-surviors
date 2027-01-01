@@ -13,6 +13,28 @@ stage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stage)
 
 
+class JobArtTest(unittest.TestCase):
+    def test_performer_lookups(self):
+        check = runpy.run_path(str(ROOT / "tests/audit-pages-assets.py"))["check_job_art"]
+        catalog = {"jobs": [{"id": "bard", "icon": "job_bard"}],
+                   "nodes": {"skill": {"icon": "cg_arrowvulcan"}}}
+        icons = {key: f"icons/{key}.png" for key in ("job_bard", "job_dancer", "cg_arrowvulcan")}
+        body = {g: {"json": f"parts/body_bard_{g}.json"} for g in ("m", "f")}
+        assets = {"icons": icons, "characters": {"bodies": {"bard": body}}}
+        self.assertEqual(check(assets, catalog), {"assets/" + path for path in icons.values()})
+        for key in icons:
+            with self.subTest(missing=key), patch.dict(icons):
+                del icons[key]
+                with self.assertRaisesRegex(ValueError, key):
+                    check(assets, catalog)
+        with patch.dict(icons, job_dancer=icons["job_bard"]):
+            with self.assertRaisesRegex(ValueError, "job_dancer"):
+                check(assets, catalog)
+        with patch.dict(body, f=body["m"]):
+            with self.assertRaisesRegex(ValueError, "bard/f"):
+                check(assets, catalog)
+
+
 class StageTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

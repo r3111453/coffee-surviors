@@ -5,7 +5,7 @@
 ## 職業進度
 
 - 一轉 9 職。scripts/test-starter-rules.mjs 驗證男女初始角色。各職仍需逐一實測完整遊玩流程。
-- 二轉 14 職。scripts/test-second-job-rules.mjs 已驗證城堡結算、42 組專精、1,050 個天賦節點與圖示、84 次技能建構檢查及舊巫師進度。仍待驗證實際瀏覽器從轉職任務到結算、重新登入和施放技能的整段流程。忍者和神槍手未列二轉分支。舞孃及其他適用分支需另查。
+- 二轉 14 職。scripts/test-second-job-rules.mjs 已驗證城堡結算、42 組專精、1,050 個天賦節點與圖示、84 次技能建構檢查及舊巫師進度。仍待驗證實際瀏覽器從轉職任務到結算、重新登入和施放技能的整段流程。忍者和神槍手未列二轉分支。原版舞孃與吟遊詩人共用 bard 職業與天賦，男女轉職卡、圖示與身體圖集分開核對。
 - 三轉及四轉均未列於此目錄。職業路線、任務、技能效果、裝備與地圖尚待實作驗證。保留未知職業欄位的測試不代表可玩。
 - 預設組合卡普拉沿用原版 npc_kafra、裝備圖示及繁中介面。每角顯示 3 格，單機服務支援 10 格。預設另存本機，未納入可攜式角色備份。離線測試涵蓋 69 組一、二轉配置的儲存與讀取。劍士轉騎士再登入後仍保有舊預設，跨職套用仍依原版限制。三、四轉僅測試未知資料保留。
 - 二轉專精重置沿用原版 200 卡普拉點數。14 職 × 3 分支以原生城堡結算建立測試角色，經瀏覽器離線服務重置，檢查保留一轉天賦及其他資料。城堡本身仍受 prepare-worker-engine.py 的 story 排除條件限制，不能視為已開放轉職。
@@ -28,7 +28,7 @@
 | 2 | 巫師 (wizard) | mage | 75 | firebolt, coldbolt, lightning, soul_strike, napalm, fire_wall, frost_diver, sight, thunderstorm |
 | 2 | 賢者 (sage) | mage | 75 | firebolt, coldbolt, lightning, soul_strike, napalm, fire_wall, frost_diver, sight, thunderstorm |
 | 2 | 獵人 (hunter) | archer | 75 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
-| 2 | 吟遊詩人 (bard) | archer | 75 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
+| 2 | 吟遊詩人／舞孃 (bard) | archer | 75 | double_strafe, arrow_shower, arrow_rain, arrow_repel, retreat, arcane_shot, fire_arrow, concentration |
 | 2 | 祭司 (priest) | acolyte | 75 | heal, holy_light, ruwach, decrease_agi, signum_crucis, aqua_benedicta, blessing, holy_smite |
 | 2 | 武僧 (monk) | acolyte | 75 | heal, holy_light, ruwach, decrease_agi, signum_crucis, aqua_benedicta, blessing, holy_smite |
 | 2 | 刺客 (assassin) | thief | 75 | envenom, sand_attack, hiding, throw_stone, poison_bomb, shadowstep, fan_of_knives, caltrops |
@@ -173,7 +173,7 @@
 | 巫師 | meteor_storm (wz_meteor) | frost_nova (wz_frostnova) | jupitel_thunder (wz_jupitel) |
 | 賢者 | volcano (sa_volcano) | earth_spike (wz_earthspike) | hindsight (sa_autospell) |
 | 獵人 | blitz_beat (ht_blitzbeat) | claymore_trap (ht_claymoretrap) | beast_strafing (ht_beastbane) |
-| 吟遊詩人 | arrow_vulcan (cg_arrowvulcan) | lullaby (bd_lullaby) | drum_battlefield (bd_drumbattlefield) |
+| 吟遊詩人／舞孃 | arrow_vulcan (cg_arrowvulcan) | lullaby (bd_lullaby) | drum_battlefield (bd_drumbattlefield) |
 | 祭司 | sanctuary (pr_sanctuary) | benedictio (pr_benedictio) | impositio (pr_impositio) |
 | 武僧 | call_spirits (mo_callspirits) | chain_combo (mo_chaincombo) | fury (mo_explosionspirits) |
 | 刺客 | sonic_blow (as_sonicblow) | enchant_poison (as_enchantpoison) | cloaking (as_cloaking) |
@@ -314,3 +314,9 @@
 
 - 還原前依編號分別比對倉庫卡片與材料，與裝備插卡分開顯示。獨立比對 275 組通過。瀏覽器回歸與部署結果待查本次提交的 Actions。
 - 沿用既有一轉 9 職、二轉 14 職目錄與素材來源紀錄。沒有變更職業、技能、數值或媒體。城堡轉職仍限隔離測試，三、四轉尚未實作。後續驗證非魔法師角色轉職後的配點與施放。
+
+## 2027-01-02　弓箭手二轉與男女外觀（基準 9f30fe8）
+
+- 隔離瀏覽器各用一次腳本擊殺加速城堡結局，女弓箭手轉獵人或舞孃，男弓箭手轉吟遊詩人。驗證原版選牌、結算中斷、重試、重登與重播防護。經本機 API 配首點後重登，原生 Worker 各模擬 900 幀。閃電衝擊及兩次奧義箭亂舞測試均有傷害。未驗完整守城、天賦按鈕或戰鬥特效。
+- 沿用倉庫 client/assets，男女共用職業不重複計數。轉職卡 job_bard、job_dancer 分別對應 body_bard_m 與 body_bard_f，均保留個人外觀。正式站兩張職業圖示、兩張身體圖集 PNG、ht_blitzbeat 與 cg_arrowvulcan 均與本機相同。建置檢查現會拒絕缺少或對調的素材索引。無新增媒體、職業或數值調整。
+- 正式城堡仍未開放。三、四轉未實作。下一步驗證原版天賦操作與其他職業的轉職後效果。

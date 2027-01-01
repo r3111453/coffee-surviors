@@ -147,9 +147,16 @@ exports.prepare=async(page,root,stage)=>{
   const target=process.argv.find(arg=>arg.startsWith('--story-job='))?.slice(12);
   if(target!==undefined)assert.equal(stage,'prt_castle');
   const job=target??(stage==='prt_castle'?'knight':'swordsman');
-  const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&f.job===job);
+  const gender=process.argv.find(arg=>arg.startsWith('--story-gender='))?.slice(15)??'f';
+  assert.ok(['m','f'].includes(gender),'Expected --story-gender=m or f');
+  const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender===gender&&f.job===job);
   assert.ok(fixture,'Missing story fixture for '+job);
-  const title=require('../admin/talents.json').jobs.find(j=>j.id===job).name;
+  // The original game saves both performers as bard, but the picker
+  // uses the gender-specific label and icon, not the catalog default.
+  const entry=require('../admin/talents.json').jobs.find(j=>j.id===job);
+  const dancer=job==='bard'&&gender==='f';
+  const title=dancer?'舞孃':entry.name;
+  const icon=dancer?'job_dancer':entry.icon;
   const sockets=process.argv.includes('--story-sockets');
   const swap=sockets||process.argv.includes('--story-equip');
   const weapon='castle-spare';
@@ -246,7 +253,7 @@ exports.prepare=async(page,root,stage)=>{
       if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4(),afterResume:!!window.storyTrace.resumed&&W?.state==="playing"});
       return save(force,periodic);
     };
-    window.storyTest={deityBase:id=>id.startsWith('coffee_deity_')?we[id].coffeeBase:id,cell:ie,start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
+    window.storyTest={icon:key=>re.icons.get(key),deityBase:id=>id.startsWith('coffee_deity_')?we[id].coffeeBase:id,cell:ie,start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
@@ -373,15 +380,21 @@ exports.prepare=async(page,root,stage)=>{
         // The UI may include a second copy of a card with no click handler.
         // Exercise the live native handler independently of overlay hit testing.
         const promotion=stage==='prt_castle'&&picks===0?title:null;
-        const choice=await cards.evaluateAll((nodes,promotion)=>{
+        const choice=await cards.evaluateAll((nodes,{promotion,icon})=>{
           const live=nodes.filter(node=>typeof node.onclick==='function');
           const card=promotion?live.find(n=>n.querySelector('.pk-name').textContent===promotion):live[0];
           if(!card)throw Error('No matching live card among '+nodes.length+' cards');
           const name=card.querySelector('.pk-name').textContent;
+          if(promotion){
+            const image=card.querySelector('.pk-art img');
+            const src=storyTest.icon(icon);
+            if(!src||image?.getAttribute('src')!==src||!image.complete||!image.naturalWidth)
+              throw Error('Wrong or unloaded promotion icon: '+icon);
+          }
           card.click();
           if(!document.querySelector('#picker.closing'))throw Error('Picker did not accept '+name);
           return name;
-        },promotion);
+        },{promotion,icon});
         console.log('ENTRY: choosing',choice);
         picks++;
         await page.waitForFunction(()=>document.querySelector('#picker.hidden')&&
@@ -448,6 +461,18 @@ exports.prepare=async(page,root,stage)=>{
       assert.deepEqual(JSON.parse(result.next.doc['account.v1']).inventory,JSON.parse(baseline['account.v1']).inventory);
     }else{
       assert.equal(c.job,fixture.job,'chosen job');
+      if(stage==='prt_castle'){
+        assert.deepEqual(c.look,JSON.parse(baseline['characters.v1'])[0].look);
+        assert.equal(c.look.gender,gender);
+        const body=require('../client/assets/manifest.json').characters.bodies[job][gender].json;
+        await page.evaluate(async({job,look,body})=>{
+          const {d4:render,gA:load}=await import('./build/soul_linker-JI7_ZzFw.js');
+          const expected=await load(body,look.cloth);
+          const actual=await render(job,Object.freeze(look));
+          if(!expected||actual.body!==expected)throw Error('Unexpected promoted body: '+body);
+        },{job:c.job,look:c.look,body});
+        console.log('PASS: promotion icon, preserved look and body atlas',icon,body);
+      }
       assert.equal(c.record.wins,1);
       assert.ok(c.stagesCleared.includes(stage));
     }
