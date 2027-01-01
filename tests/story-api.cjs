@@ -1,7 +1,8 @@
 // Exercise the real fetch handler, worker and IndexedDB with disposable profiles.
-module.exports=async function storyApi({page,run,cases,project}){
+module.exports=async function storyApi({page,run,cases,project,reports}){
   const contract=JSON.parse(run('python',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"]));
+  await require('./story-host-loss.cjs')({page,contract,reports,project,cases});
   await page.exposeFunction('projectCastleRetry',input=>project([input])[0]);
   const {jobs,nodes}=require('../admin/talents.json');
   const inherited={swordsman:'0.tempered',mage:'1.coldbolt_bolts',archer:'0.owls_eye',

@@ -527,3 +527,18 @@ export async function recoverShipWeapons({store,revision,token,action,confirmRep
     doc:undo?snapshot.doc:after,shipBackfillV1:ledger});
   return {rev:rev+1};
 }
+
+// Opt-in host bridge for independently captured combat results. Look up by
+// journal ID only. Never forward the proposed save to the report source or
+// fall back to ordinary settlement when the host tab is gone. Keep the
+// report available across failed writes. The API handles committed receipts.
+export function createReportedStoryLifecycle({readReport,execute,...options}){
+  check(typeof readReport==='function'&&typeof execute==='function');
+  return createStoryLifecycle({...options,execute:async(action,input)=>{
+    if(action==='open')return execute(action,input);
+    check(action==='settle');
+    const report=structuredClone(await readReport(input.id));
+    check(report&&report.run===input.id);
+    return execute('settleReported',{input,report});
+  }});
+}
