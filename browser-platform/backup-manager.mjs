@@ -82,6 +82,29 @@ function gearDetailKey(item,field){
   }
   return JSON.stringify(rows);
 }
+// Loose cards and materials are account stacks, independent of equipment.
+// A gain in one stack must never hide a loss in another. Bound the preview
+// even for large imports and only display numeric catalog IDs.
+function reviewStacks(lines,label,before={},after={}){
+  const valid=bag=>bag&&typeof bag==='object'&&!Array.isArray(bag)&&
+    Object.keys(bag).every(id=>Number.isSafeInteger(bag[id])&&bag[id]>=0);
+  if(!valid(before)||!valid(after)){
+    lines.push('無法完整比對'+label+'，請先匯出目前存檔。');
+    return;
+  }
+  let losses=0;
+  const examples=[];
+  for(const id of Object.keys(before)){
+    const next=Object.hasOwn(after,id)?after[id]:0;
+    if(next>=before[id])continue;
+    losses++;
+    if(examples.length<3&&/^[0-9]{1,12}$/.test(id))
+      examples.push('#'+id+' '+before[id]+' → '+next);
+  }
+  if(!losses)return;
+  const detail=examples.length?'（'+examples.join('、')+(losses>examples.length?'…':'')+'）':'';
+  lines.push(label+'減少：'+losses+' 種'+detail+'。');
+}
 function reviewAccount(lines){
   if(!Object.hasOwn(current.doc,'account.v1'))return;
   if(!Object.hasOwn(selected.doc,'account.v1')){
@@ -100,6 +123,8 @@ function reviewAccount(lines){
     if(!Number.isSafeInteger(after.kafra))lines.push('無法比對備份中的卡普拉點數。');
     else if(after.kafra<before.kafra)lines.push('卡普拉點數 '+before.kafra+' → '+after.kafra+'。');
   }
+  reviewStacks(lines,'倉庫卡片',before?.cards,after.cards);
+  reviewStacks(lines,'倉庫材料',before?.materials,after.materials);
   if(!before?.inventory?.length)return;
   if(!Object.hasOwn(after,'inventory')){
     lines.push('注意：備份缺少物品清單。');

@@ -269,7 +269,8 @@ async function backupManagerTest(browser,origin){
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
     const gear=[{uid:'blade',itemId:1101,refine:7,
       cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
-    const original={'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250})};
+    const stacks={cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
+    const original={'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250,...stacks})};
     await selectDoc(original);await waitStatus('尚未還原');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.equal(await review.textContent(),'');
@@ -280,6 +281,23 @@ async function backupManagerTest(browser,origin){
       assert.ok(await page.locator('#restore').isDisabled());
       return review.textContent();
     };
+    const compareStacks=changes=>compareAccount({kafra:250,inventory:gear,...stacks,...changes});
+    const shifted=await compareStacks({cards:{4001:2,4019:2},materials:{984:11,985:1,1010:1,1011:4}});
+    assert.ok(shifted.includes('倉庫卡片減少：2 種（#4001 3 → 2、#4017 1 → 0）。'));
+    assert.ok(shifted.includes('倉庫材料減少：1 種（#985 2 → 1）。'));
+    assert.doesNotMatch(shifted,/插卡|精煉|缺少目前/);
+    const absent=await compareStacks({cards:undefined,materials:undefined});
+    assert.match(absent,/倉庫卡片減少：2 種/);
+    assert.match(absent,/倉庫材料減少：4 種（#984 10 → 0、#985 2 → 0、#1010 1 → 0…）/);
+    checked('loose card and material losses by ID despite equal totals, omitted stacks and unchanged sockets');
+    assert.doesNotMatch(await compareStacks({cards:{4017:1,4001:4}}),/倉庫卡片|倉庫材料/);
+    for(const cards of [null,[],{4001:-1},{4001:1.5},{4001:'3'},{4001:{count:3}}]){
+      const warning=await compareStacks({cards,materials:{}});
+      assert.match(warning,/無法完整比對倉庫卡片/);
+      assert.match(warning,/倉庫材料減少：4 種/);
+    }
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('gains and missing zero stacks ignored, unknown stack layouts warn without modifying the export');
     const losses=await compareAccount({kafra:50,inventory:[
       {uid:'new',itemId:1101},{uid:'shield',itemId:2101},{...gear[0],refine:6}
     ]});
