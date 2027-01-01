@@ -8,6 +8,19 @@ function host(input){
     input:JSON.stringify(input),encoding:'utf8',timeout:30000
   }));
 }
+// The client unlocks input after 380 + 120 ms per card. A fixed
+// 1100 ms can expire before a large skill deity hand is ready.
+async function firstCard(page,timeout){
+  const cards=page.locator('#picker:not(.hidden):not(.closing) #pk-cards .pk-card');
+  await cards.first().waitFor({state:'attached',timeout});
+  const count=await cards.count();
+  assert.ok(count>0);
+  await page.waitForTimeout(600+120*count);
+  await page.keyboard.press('1');
+  assert.ok(await page.locator('#picker.closing .pk-slot.chosen .pk-card[data-i="0"]').count(),
+    'First card input not accepted among '+count+' cards');
+  return count;
+}
 // Follow the clear central aisle in the throne room with normal movement
 // keys. Leave combat, XP, time and the high orc trigger to the engine.
 async function siege(page){
@@ -49,8 +62,6 @@ async function siege(page){
 
       if(s.state==='levelup'){
         await steer([]);
-        await page.waitForFunction(()=>document.querySelector('#picker:not(.hidden):not(.closing) .pk-card'),null,{timeout:10000});
-        await page.waitForTimeout(1100);
         // The native skill deity picker shares the level-up state but
         // consumes no level. Verify the chosen skill instead of expecting -1.
         console.log('ENTRY: siege picker',s.t,s.level,s.left);
@@ -61,7 +72,7 @@ async function siege(page){
             return g.skillDeitySkills().map(id=>storyTest.deityBase(id));
           });
           assert.ok(skills.length>0);
-          await page.keyboard.press('1');
+          console.log('ENTRY: accepted hand size',await firstCard(page,10000));
           await page.waitForFunction(id=>{
             const g=storyTest.game();
             return !g.skillDeityPending&&g.pendingLevelUps===0&&g.runItems.skillDeity()?.item===id;
@@ -69,7 +80,7 @@ async function siege(page){
           console.log('ENTRY: verified skill deity',skills[0],s.level);
         }else{
           assert.ok(s.left>0);
-          await page.keyboard.press('1');
+          console.log('ENTRY: accepted hand size',await firstCard(page,10000));
           await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
           levels++;
         }
@@ -106,9 +117,7 @@ async function castleOpening(page,loss,fullSiege){
   for(let left=10;left>0;left--){
     // Wait for the next animation to unlock. A key ignored during a
     // transition must never count as an accepted choice.
-    await page.waitForFunction(()=>document.querySelector('#picker:not(.hidden):not(.closing) .pk-card'),null,{timeout:15000});
-    await page.waitForTimeout(1100);
-    await page.keyboard.press('1');
+    await firstCard(page,15000);
     await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,left-1,{timeout:12000});
     if(left===6)await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
   }
@@ -136,16 +145,22 @@ exports.prepare=async(page,root,stage)=>{
   assert.ok(['sunken_story','prt_castle'].includes(stage));
   const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&
     f.job===(stage==='prt_castle'?'knight':'swordsman'));
-  const swap=process.argv.includes('--story-equip');
+  const sockets=process.argv.includes('--story-sockets');
+  const swap=sockets||process.argv.includes('--story-equip');
   const weapon='castle-spare';
-  let opening;
+  let opening,spare;
   if(swap){
     assert.equal(stage,'prt_castle');
     const account=JSON.parse(fixture.before['account.v1']);
     const [c]=JSON.parse(fixture.before['characters.v1']);
     const starter=account.inventory.find(x=>x.uid===c.equipped.weapon);
     assert.equal(starter.itemId,1101);
-    account.inventory.push({...starter,uid:weapon,refine:3});
+    // Weapon 1104 at quality 2 has two card slots. Tier 3 adds
+    // one jewel. Use distinct weapon cards to detect slot reordering.
+    spare={...starter,uid:weapon,refine:3};
+    if(sockets)Object.assign(spare,{itemId:1104,tier:3,quality:2,ilvl:70,
+      cards:[4019,4017],jewels:['g.str.2'],affixes:[{stat:'dex',value:2}]});
+    account.inventory.push(spare);
     fixture.before['account.v1']=JSON.stringify(account);
   }
   const journal=await require('./story-durable.cjs')(page,host);
@@ -157,6 +172,7 @@ exports.prepare=async(page,root,stage)=>{
     assert.ok(Number.isSafeInteger(rev)&&rev>=0);
     if(swap){
       assert.equal(JSON.parse(doc['characters.v1'])[0].equipped.weapon,weapon);
+      assert.deepEqual(JSON.parse(doc['account.v1']).inventory.filter(x=>x.uid===weapon),[spare]);
       opening=structuredClone(doc);
     }
     const reply=await journal.open(request,doc,rev);
@@ -239,14 +255,17 @@ exports.prepare=async(page,root,stage)=>{
       await page.locator('#charpanel [data-slot="weapon"]').click();
       await page.locator(`#cp-eq-list .cand[data-uid="${weapon}"] button`).filter({hasText:'裝備'}).click();
       await page.locator('#cp-back').click();
-      await page.waitForFunction(async uid=>{
+      const stored=await page.waitForFunction(async uid=>{
         const {openLocalStore}=await import('./offline-api/local-store.mjs');
         const store=await openLocalStore();
         try{
           const {value}=await store.read('local-profile');
-          return JSON.parse(value.doc['characters.v1'])[0].equipped.weapon===uid;
+          if(JSON.parse(value.doc['characters.v1'])[0].equipped.weapon!==uid)return false;
+          return JSON.parse(value.doc['account.v1']).inventory.filter(x=>x.uid===uid);
         }finally{store.close()}
       },weapon,{timeout:15000,polling:300});
+      assert.deepEqual(await stored.jsonValue(),[spare]);
+      await stored.dispose();
       console.log('ENTRY: equipped refined spare through town and verified IndexedDB');
     }
     await page.evaluate(stage=>{void storyTest.start(stage)},stage);
@@ -412,6 +431,7 @@ exports.prepare=async(page,root,stage)=>{
       for(const item of JSON.parse(opening['account.v1']).inventory)
         assert.deepEqual(bag.filter(x=>x.uid===item.uid),[item]);
       assert.equal(bag.find(x=>x.uid===weapon).refine,3);
+      if(sockets)console.log('PASS: weapon, ordered cards, jewel and affix retained through relogin');
     }
     if(loss){
       const [old]=JSON.parse(baseline['characters.v1']);
