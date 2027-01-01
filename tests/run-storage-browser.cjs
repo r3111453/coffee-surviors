@@ -270,10 +270,27 @@ async function backupManagerTest(browser,origin){
     const gear=[{uid:'blade',itemId:1101,refine:7,
       cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
     const stacks={cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
-    const original={'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250,...stacks})};
+    const pets={poring:{intimacy:850,acc:true,extension:{keep:9}},lunatic:{intimacy:250},drops:{intimacy:0}};
+    const original={'pets.v1':JSON.stringify({pets}),'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250,...stacks})};
     await selectDoc(original);await waitStatus('尚未還原');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.equal(await review.textContent(),'');
+    const comparePets=async next=>{
+      const {'pets.v1':ignored,...rest}=original;
+      await selectDoc(next===undefined?rest:{...rest,'pets.v1':JSON.stringify({pets:next})});
+      await waitStatus('尚未還原');
+      assert.ok(await page.locator('#restore').isDisabled());
+      return review.textContent();
+    };
+    const swappedPets=await comparePets({poring:{intimacy:849},drops:{intimacy:1},sohee:{intimacy:250}});
+    for(const phrase of ['缺少寵物：1 隻','親密度降低：1 隻','失去寵物飾品：1 隻'])
+      assert.ok(swappedPets.includes(phrase),phrase);
+    assert.match(await comparePets(undefined),/缺少寵物：3 隻/);
+    assert.doesNotMatch(await comparePets({drops:pets.drops,lunatic:{intimacy:300,acc:true},poring:pets.poring}),/寵物|親密度/);
+    for(const invalid of [null,[],{poring:null},{poring:{intimacy:1001}},{poring:{intimacy:5,acc:1}}])
+      assert.match(await comparePets(invalid),/無法完整比對寵物/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('pet swaps, intimacy decreases, accessory losses, absent and unknown collections previewed without writes');
     const compareAccount=async account=>{
       await selectDoc({...original,'account.v1':JSON.stringify(account)});
       await waitStatus('尚未還原');

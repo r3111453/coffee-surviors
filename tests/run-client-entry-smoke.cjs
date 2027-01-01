@@ -14,6 +14,9 @@ const story=process.argv.find(arg=>arg.startsWith('--story='))?.slice(8);
 if(story&&(!full||process.argv.includes('--legacy-hair')))throw Error('Use a staged build and a separate story fixture');
 const legacy=process.argv.includes('--legacy-hair');
 if(legacy&&!full)throw Error('Legacy appearance needs staged Pages');
+const talentArg=process.argv.find(arg=>arg.startsWith('--talent-ui='));
+if(talentArg&&(!full||legacy||story))throw Error('Use a separate staged talent fixture');
+const talent=talentArg&&require('./talent-ui.cjs')(talentArg.slice(12));
 const prefix='/coffee-surviors/';
 const entry='offline-api-preview.html';
 const allowed=relative=>relative===entry||relative==='training.css'||relative==='rules.json'||relative==='status.json'||
@@ -170,7 +173,7 @@ async function main(){
    await page.goto(origin+prefix+'qa-seed.html');
    // Use a disposable local profile, initialized through the actual bootstrap.
    const ending=story?await require('./story-ending.cjs').prepare(page,root,story):null;
-   const fixture=ending?.fixture??(legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))
+   const fixture=talent?.fixture??ending?.fixture??(legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))
      .find(row=>row.job==='knight'&&row.gender==='f').before:null);
    const initialSession=await page.evaluate(async ({fixture,legacy})=>{
      const {enableOfflineApiPreview}=await import('./offline-api/offline-bootstrap.mjs');
@@ -243,7 +246,7 @@ async function main(){
      assert.deepEqual(report.errors,[]);
      return;
    }
-   if(!legacy){
+   if(!legacy&&!talent){
      await clickControl('#btn-create');
      await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
      await clickControl('#cc-ok');
@@ -270,6 +273,13 @@ async function main(){
      await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
      await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
      mark('original town entered');
+     if(talent){
+       await talent.check(page);
+       assert.deepEqual(report.errors,[]);
+       assert.deepEqual(report.httpErrors,[]);
+       assert.deepEqual(report.blockedTransport,[]);
+       return;
+     }
      // Resolve the same cached atlas as the explicit catalog selection.
      // Frozen input catches any attempt to normalize the character in place.
      await page.evaluate(async()=>{

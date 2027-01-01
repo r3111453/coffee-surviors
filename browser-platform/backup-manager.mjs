@@ -181,12 +181,43 @@ function missingVictories(before=[],after=[]){
   for(const id of new Set(before))if(!kept.has(id))missing++;
   return missing;
 }
+// Pets are shared across characters. A new pet cannot replace the
+// intimacy or accessory of another species, even at the same total count.
+function petCollection(doc){
+  if(!Object.hasOwn(doc,'pets.v1'))return {};
+  let pets;
+  try{pets=JSON.parse(doc['pets.v1'])?.pets;}catch{return null;}
+  const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+  if(!record(pets))return null;
+  for(const pet of Object.values(pets)){
+    if(!record(pet)||!Number.isSafeInteger(pet.intimacy)||pet.intimacy<0||pet.intimacy>1000||
+       (Object.hasOwn(pet,'acc')&&typeof pet.acc!=='boolean'))return null;
+  }
+  return pets;
+}
+function reviewPets(lines){
+  const before=petCollection(current.doc),after=petCollection(selected.doc);
+  if(!before||!after){
+    lines.push('無法完整比對寵物，請先匯出目前存檔。');
+    return;
+  }
+  let missing=0,lower=0,accessories=0;
+  for(const [id,pet] of Object.entries(before)){
+    if(!Object.hasOwn(after,id)){missing++;continue;}
+    if(after[id].intimacy<pet.intimacy)lower++;
+    if(pet.acc&&!after[id].acc)accessories++;
+  }
+  if(missing)lines.push('缺少寵物：'+missing+' 隻。');
+  if(lower)lines.push('親密度降低：'+lower+' 隻。');
+  if(accessories)lines.push('失去寵物飾品：'+accessories+' 隻。');
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
   const incoming=backupRoster(selected.doc);
   const lines=[];
   reviewAccount(lines);
+  reviewPets(lines);
   let existing;
   try{existing=backupRoster(current.doc);}
   catch{lines.push('目前角色清單無法讀取，請先匯出存檔再還原。');}
