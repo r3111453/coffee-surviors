@@ -106,7 +106,7 @@ module.exports=async function durable(page,host){
       check(equal(row,await read()),'replay wrote profile');
       const {runs,receipts,promotionBackup}=row.value;
       check(runs.length===1&&runs[0].id===run&&runs[0].state==='done'&&receipts.length===1,'ledger');
-      if(runs[0].context.stage==='prt_castle'){
+      if(runs[0].context.stage==='prt_castle'&&runs[0].settleReply.storyItems.length){
         check(promotionBackup?.run===run&&equal(promotionBackup.snapshot.doc,original.value.doc),'promotion backup');
       }else check(!promotionBackup,'unexpected backup');
       api.close();

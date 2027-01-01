@@ -8,6 +8,52 @@ function host(input){
     input:JSON.stringify(input),encoding:'utf8',timeout:30000
   }));
 }
+// Drive the original wedding, level cards and item roulette. Only dialogue
+// and camera waits are accelerated. Never set levels, inventory or kills.
+async function castleOpening(page,loss){
+  await page.evaluate(()=>{
+    window.storyTrace={calls:[],writes:[],rev:storyTest.revision()};
+  });
+  await page.waitForFunction(()=>{
+    const g=storyTest.game();
+    if(g.state==='levelup')return true;
+    if(g.story.sayDone)g.story.advance();
+    else g.story.update(1);
+    return false;
+  },null,{timeout:90000,polling:100});
+  assert.deepEqual(await page.evaluate(()=>{
+    const g=storyTest.game();
+    return [g.story.phase,g.level,g.pendingLevelUps,g.time,g.kills];
+  }),['defend',11,10,0,0]);
+  for(let left=10;left>0;left--){
+    // Wait for the next animation to unlock. A key ignored during a
+    // transition must never count as an accepted choice.
+    await page.waitForFunction(()=>document.querySelector('#picker:not(.hidden):not(.closing) .pk-card'),null,{timeout:15000});
+    await page.waitForTimeout(1100);
+    await page.keyboard.press('1');
+    await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,left-1,{timeout:12000});
+    if(left===6)await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  }
+  await page.locator('#pk-hint').filter({hasText:'點擊或按空白鍵繼續'}).waitFor({timeout:20000});
+  assert.deepEqual(await page.evaluate(()=>[...storyTest.game().runItems.slots.keys()].sort()),
+    ['blessing','deity','dish','elixir','potion']);
+  console.log('ENTRY: ten castle choices and five story items');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(()=>storyTest.game().state==='playing',null,{timeout:15000});
+  if(loss)return; // No input. Let the native orcs defeat the stationary starter.
+  await page.waitForFunction(()=>{
+    const g=storyTest.game();
+    if(g.story.phase!=='defend'||g.player.dead)throw Error('defence ended before first kill');
+    if(!g.kills)return false;
+    // Stop the encounter here so additional levels cannot obscure the ending.
+    g.story.begin();
+    return true;
+  },null,{timeout:60000,polling:100});
+  console.log('ENTRY: castle defence',await page.evaluate(()=>{
+    const g=storyTest.game();
+    return {kills:g.kills,time:g.time,level:g.level};
+  }));
+}
 exports.prepare=async(page,root,stage)=>{
   assert.ok(['sunken_story','prt_castle'].includes(stage));
   const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&
@@ -35,6 +81,9 @@ exports.prepare=async(page,root,stage)=>{
   const render=process.argv.includes('--story-render');
   const active=process.argv.includes('--story-settings');
 
+  const loss=process.argv.includes('--story-defeat');
+  const draft=loss||process.argv.includes('--story-defence');
+  if(draft)assert.ok(stage==='prt_castle'&&!active,'Use --story-defence with castle alone');
   const geometryErrors=[];
   if(render)page.on('console',message=>{
     if(/BufferGeometry.*NaN/.test(message.text()))geometryErrors.push(message.text().slice(0,160));
@@ -86,6 +135,7 @@ exports.prepare=async(page,root,stage)=>{
       return false;
     },null,{timeout:90000,polling:100});
     console.log('ENTRY: opening dialogue ready');
+    if(draft)await castleOpening(page,loss);
     if(active){
       // Keep the castle intro pending. Isolate one encounter from the
       // ten-level draft and timed assault. Ship follows its own opening.
@@ -104,7 +154,7 @@ exports.prepare=async(page,root,stage)=>{
       },null,{timeout:90000,polling:100});
       console.log('ENTRY: free play started');
     }
-    await page.evaluate(active=>{
+    if(!draft)await page.evaluate(active=>{
       const g=storyTest.game();
       if(!active){g.state='cutscene';g.time=1}
       else if(g.state!=='playing')throw Error('expected active play');
@@ -149,11 +199,12 @@ exports.prepare=async(page,root,stage)=>{
     await page.waitForFunction(active=>storyTrace.calls.some(c=>c.periodic&&(!active||c.afterResume)),active,{timeout:45000,polling:200});
     const trace=await page.evaluate(()=>({...storyTrace,current:storyTest.revision()}));
     assert.ok(trace.calls.some(c=>c.force&&!c.periodic),'pagehide save check');
-    assert.ok(trace.calls.every(c=>c.clean),'unexpected dirty document after one kill');
-    assert.deepEqual(trace.writes,[],'unsettled kill wrote a save');
+    assert.ok(trace.calls.every(c=>c.clean),'unexpected dirty document during story');
+    assert.deepEqual(trace.writes,[],'unsettled story wrote a save');
     assert.equal(trace.current,trace.rev);
     console.log('ENTRY: pagehide and periodic checks left the open run unchanged');
-    await page.evaluate(()=>{
+    if(loss)await page.waitForFunction(()=>!!window.storyResult?.next,null,{timeout:120000,polling:200});
+    else await page.evaluate(()=>{
       const g=storyTest.game();
       if(g.stageId==='prt_castle'&&g.state==='playing')g.story.begin(); // Restore the normal ending camera and dialogue layer.
       g.story.hush();
@@ -193,11 +244,21 @@ exports.prepare=async(page,root,stage)=>{
       }
     }
     const {report,next}=await page.evaluate(()=>window.storyResult);
-    assert.deepEqual(report.mvps,[stage==='prt_castle'?'high_orc':'drake']);
-    assert.equal(report.killsBy[report.mvps[0]],undefined);
-    assert.equal(picks,stage==='prt_castle'?2:1,'promotion and reward picks');
-    assert.equal(report.win,true,'native win');
-    assert.equal(report.kills,1);
+    if(loss){
+      assert.deepEqual(report.mvps,[]);
+      assert.equal(report.win,false);
+      assert.equal(picks,0);
+      console.log('ENTRY: castle defeat',report.time,report.kills);
+    }else{
+      assert.deepEqual(report.mvps,[stage==='prt_castle'?'high_orc':'drake']);
+      assert.equal(report.killsBy[report.mvps[0]],undefined);
+      assert.equal(picks,stage==='prt_castle'?2:1,'promotion and reward picks');
+      assert.equal(report.win,true,'native win');
+    }
+    if(draft){
+      assert.ok(report.level>=11&&report.time>0&&(loss||report.kills>0));
+      assert.equal(Object.values(report.killsBy).reduce((sum,n)=>sum+n,0),report.kills);
+    }else assert.equal(report.kills,1);
     assert.equal(report.run,id);
     await page.waitForFunction(()=>!!window.finalBody,null,{timeout:15000,polling:100});
     const body=await page.evaluate(()=>window.finalBody);
@@ -212,11 +273,22 @@ exports.prepare=async(page,root,stage)=>{
     await page.evaluate(reply=>window.acknowledge(reply),paid);
     await page.waitForFunction(rev=>storyTest.revision()===rev&&!storyTest.pending(),paid.rev,{timeout:15000,polling:100});
     if(active)assert.equal(await damageNumbers(),true);
-    assert.equal(result.reply.storyItems.length,1);
+    assert.equal(result.reply.storyItems.length,loss?0:1);
     const [c]=JSON.parse(result.next.doc['characters.v1']);
-    assert.equal(c.job,fixture.job,'chosen job');
-    assert.equal(c.record.wins,1);
-    assert.ok(c.stagesCleared.includes(stage));
+    if(loss){
+      const [old]=JSON.parse(fixture.before['characters.v1']);
+      for(const key of ['job','jobLevel','equipped','talents','look','localSecondJob','promotion'])
+        assert.deepEqual(c[key],old[key],key);
+      assert.equal(c.record.wins,0);
+      assert.equal(c.record.runs,1);
+      assert.equal(c.record.totalKills,report.kills);
+      assert.ok(!c.stagesCleared?.includes(stage));
+      assert.deepEqual(JSON.parse(result.next.doc['account.v1']).inventory,JSON.parse(fixture.before['account.v1']).inventory);
+    }else{
+      assert.equal(c.job,fixture.job,'chosen job');
+      assert.equal(c.record.wins,1);
+      assert.ok(c.stagesCleared.includes(stage));
+    }
     if(render)assert.deepEqual(geometryErrors,[],'invalid story geometry');
     console.log('PASS: '+stage+' original ending, worker/Node parity, interrupted save, IndexedDB retry and relogin, four altered reports and replay rejected');
   }};
