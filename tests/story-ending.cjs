@@ -23,6 +23,7 @@ exports.prepare=async(page,root,stage)=>{
     id=reply.run;
     return reply;
   });
+  await page.exposeFunction('recordStoryReport',report=>journal.capture(report));
   const file='main-B5fPZH1M.js';
   const source=fs.readFileSync(path.join(root,'build',file),'utf8');
   // Isolate run opening and final save on the test page. Observe the live game before the original
@@ -35,6 +36,7 @@ exports.prepare=async(page,root,stage)=>{
   // The regular autosave can otherwise advance the UI revision after opening.
   const transport=`
     if(e==="run")await Ys();
+    if(e==="save"&&t&&window.storyTrace)window.storyTrace.writes.push({final:!!t.run,heartbeat:!!t.rk,patch:!!t.patch});
     o=e==="run"?Response.json(await window.openStoryTest(t,Jc(),Kt(se.id).rev)):
       e==="save"&&t?.run?Response.json(await window.captureSave(t)):
       await WR()(JC()+e,`;
@@ -50,9 +52,15 @@ exports.prepare=async(page,root,stage)=>{
         window.storyResult={report:structuredClone({run:Kt(se.id).run,char:Ht.id,stage:g.stageId,
           win,time:g.time,level:g.level,kills:g.kills,killsBy:Object.fromEntries(g.killsBy),
           mvps:g.mvpsKilled,baseExp:g.charExp.base,jobExp:g.charExp.job})};
+        window.reportReady=window.recordStoryReport(window.storyResult.report);
         originalEnd(win,...rest);
         window.storyResult.next=Jc();
       }else return originalEnd(win,...rest);
+    };
+    const save=Ys;
+    Ys=function(force=false,periodic=false){
+      if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4()});
+      return save(force,periodic);
     };
     window.storyTest={start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
   `;
@@ -74,6 +82,20 @@ exports.prepare=async(page,root,stage)=>{
       const enemy=g.storySpawn(g.script.waves[0].pool[0],g.player.x+100,g.player.y);
       if(!enemy)throw Error('missing story enemy');
       g.killEnemy(enemy);
+      // Keep the run open through one genuine autosave interval. Exercise
+      // the pagehide handler separately without destroying the test page.
+      window.storyTrace={calls:[],writes:[],rev:storyTest.revision()};
+      window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    });
+    await page.waitForFunction(()=>storyTrace.calls.some(c=>c.periodic),null,{timeout:45000,polling:200});
+    const trace=await page.evaluate(()=>({...storyTrace,current:storyTest.revision()}));
+    assert.ok(trace.calls.some(c=>c.force&&!c.periodic),'pagehide save check');
+    assert.ok(trace.calls.every(c=>c.clean),'unexpected dirty document after one kill');
+    assert.deepEqual(trace.writes,[],'unsettled kill wrote a save');
+    assert.equal(trace.current,trace.rev);
+    console.log('ENTRY: pagehide and periodic checks left the open run unchanged');
+    await page.evaluate(()=>{
+      const g=storyTest.game();
       g.story.hush();
       g.story.ending().catch(e=>window.storyFailure=e.message);
     });
@@ -120,8 +142,13 @@ exports.prepare=async(page,root,stage)=>{
     await page.waitForFunction(()=>!!window.finalBody,null,{timeout:15000,polling:100});
     const body=await page.evaluate(()=>window.finalBody);
     assert.equal(body.run,id);
+    assert.equal(body.rev,trace.rev);
+    const writes=await page.evaluate(()=>storyTrace.writes);
+    assert.equal(writes.length,1,'expected exactly one final submission');
+    assert.ok(writes[0].final&&!writes[0].patch);
     assert.deepEqual(body.doc,next,'outgoing document matches the original ending');
-    const {result,paid}=await journal.finish(report,body);
+    await page.evaluate(()=>window.reportReady);
+    const {result,paid}=await journal.finish(body);
     await page.evaluate(reply=>window.acknowledge(reply),paid);
     await page.waitForFunction(rev=>storyTest.revision()===rev&&!storyTest.pending(),paid.rev,{timeout:15000,polling:100});
     assert.equal(result.reply.storyItems.length,1);
@@ -129,6 +156,6 @@ exports.prepare=async(page,root,stage)=>{
     assert.equal(c.job,fixture.job,'chosen job');
     assert.equal(c.record.wins,1);
     assert.ok(c.stagesCleared.includes(stage));
-    console.log('PASS: '+stage+' original ending, interrupted save, IndexedDB retry and relogin, four altered reports and replay rejected');
+    console.log('PASS: '+stage+' original ending, worker/Node parity, interrupted save, IndexedDB retry and relogin, four altered reports and replay rejected');
   }};
 };

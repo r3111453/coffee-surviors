@@ -1,5 +1,5 @@
 // A second page hosts the experimental lifecycle in its own disposable DB.
-// Neither the gameplay page nor its save request supplies the combat report.
+// The instrumented game captures its report before the ending edits the roster.
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
@@ -7,25 +7,34 @@ const {execFileSync}=require('node:child_process');
 module.exports=async function durable(page,host){
   const tab=await page.context().newPage();
   await tab.goto(page.url());
-  await tab.route('**/qa-story.mjs',route=>route.fulfill({
+  await page.context().route('**/qa-story-worker.mjs',route=>route.fulfill({
+    path:path.resolve(__dirname,'story-ui-worker.mjs'),contentType:'text/javascript'
+  }));
+  await page.context().route('**/qa-story.mjs',route=>route.fulfill({
     path:path.resolve(__dirname,'../browser-platform/story-run.mjs'),contentType:'text/javascript'
   }));
   const contract=JSON.parse(execFileSync('python3',['-c',
     "import json,runpy;print(json.dumps(runpy.run_path('browser-platform/prepare-worker-engine.py')['read_regular_run_contract'](story=True)))"
   ],{cwd:path.resolve(__dirname,'..'),encoding:'utf8'}));
   let capture,expected;
-  await tab.exposeFunction('journal',async(action,args)=>{
-    for(const key of Object.keys(args.profile))assert.ok(['doc','rev','runs'].includes(key));
-    if(action==='open')return host(args);
-    assert.equal(action,'settle');
-    assert.ok(capture);
-    const result=host({...args,report:capture});
+  const lookups=[];
+  await tab.exposeFunction('readReport',id=>{
+    lookups.push(id);
+    return capture?.run===id?capture:null;
+  });
+  await tab.exposeFunction('compareJournal',async(action,args,actual)=>{
+    const input=action==='open'?args:args.input;
+    for(const key of Object.keys(input.profile))assert.ok(['doc','rev','runs'].includes(key));
+    if(action==='open')return;
+    assert.equal(action,'settleReported');
+    assert.deepEqual(args.report,capture);
+    const result=host({...input,report:args.report});
+    assert.deepEqual(actual,result,'worker settlement differs from Node');
     if(expected)assert.deepEqual(result,expected);
     expected=result;
-    return result;
   });
   await tab.evaluate(async contract=>{
-    const {createStoryLifecycle}=await import('./qa-story.mjs');
+    const {createReportedStoryLifecycle}=await import('./qa-story.mjs');
     const {createLocalApi}=await import('./offline-api/local-api.mjs');
     const {openLocalStore}=await import('./offline-api/local-store.mjs');
     const {createSoloRunLifecycle}=await import('./offline-api/solo-run-adapter.mjs');
@@ -48,7 +57,14 @@ module.exports=async function durable(page,host){
         runLifecycle:createSoloRunLifecycle({execute:runNativeWorker}),
         validateDocument:(doc,next)=>runNativeWorker({doc,body:{op:'secondJobsValidate',next,
           jobRules:environment.settings.jobs},talents}),
-        storyLifecycle:createStoryLifecycle({contract,environment,talents,execute:window.journal})
+        storyLifecycle:createReportedStoryLifecycle({
+          contract,environment,talents,readReport:window.readReport,
+          execute:async(action,args)=>{
+            const result=await runNativeWorker({action,args,jobs:contract.jobs},{workerUrl:'./qa-story-worker.mjs'});
+            await window.compareJournal(action,args,result);
+            return result;
+          }
+        })
       });
     }
     const read=()=>store.read('local-profile');
@@ -100,9 +116,14 @@ module.exports=async function durable(page,host){
   await page.bringToFront();
   return {
     open:(request,doc,rev)=>tab.evaluate(input=>window.begin(input),{request,doc,rev}),
-    async finish(report,body){
+    capture(report){
+      assert.equal(capture,undefined);
       capture=structuredClone(report);
+    },
+    async finish(body){
+      assert.equal(capture.run,body.run);
       const saved=await tab.evaluate(input=>window.finish(input),body);
+      assert.deepEqual(lookups,[body.run,body.run],'only initial write and retry need a report');
       assert.deepEqual(saved.doc,expected.next.doc);
       assert.deepEqual(saved.reply,expected.reply);
       await tab.close();
