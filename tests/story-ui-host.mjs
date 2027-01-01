@@ -6,12 +6,12 @@ import {createStoryJournal} from '../browser-platform/story-run.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 
-// Optional level 70 swordsman fixture. Spend existing points through the
+// Optional level 70 castle fixture. Spend existing points through the
 // original rule checks before opening the run, never during combat.
 const attacker=process.argv.includes('--attacker');
 if(attacker||process.argv.includes('--defender')){
   const [c]=JSON.parse(readFileSync(0,'utf8'));
-  assert.equal(c.job,'swordsman');
+  assert.ok(['swordsman','acolyte'].includes(c.job));
   Object.assign(c.stats,attacker?{str:90,vit:20}:{vit:80,str:58});
   assert.ok(rules.cr(c.level,c.stats)>=0);
   if(attacker){

@@ -296,6 +296,33 @@ async function main(){
        }
      });
      mark('first and second job male/female head fallback and valid selection');
+     // Simulate two unavailable parts without disabling transport checks
+     // or changing the real catalog, the player's gear or the artist's files.
+     await page.evaluate(async()=>{
+       const {d4:render,gA:load,gC:lookup}=await import('./build/soul_linker-JI7_ZzFw.js');
+       const look=Object.freeze({gender:'f',hair:72,hairColor:0,cloth:0});
+       const gear=Object.freeze({weapon:1501,headTop:2201});
+       const missing=new Set([lookup('f',72).json,'parts/equip/wpn_priest_f_mace.json']);
+       const original=window.fetch;
+       let partial;
+       try{
+         window.fetch=function(url,...args){
+           for(const file of missing)if(String(url).endsWith('/'+file)){
+             missing.delete(file);
+             return Promise.reject(new TypeError('Simulated offline part '+file));
+           }
+           return original.call(window,url,...args);
+         };
+         partial=await render('priest',look,gear);
+       }finally{window.fetch=original}
+       if(missing.size||!partial.body||partial.head!==await load(lookup('f',1).json,0)||
+          partial.weapon||partial.headgear.length!==1)throw Error('Missing part broke character fallback');
+       const complete=await render('priest',look,gear);
+       if(complete.body!==partial.body||complete.head!==await load(lookup('f',72).json,0)||
+          !complete.weapon||complete.headgear[0]!==partial.headgear[0])
+         throw Error('Requested parts failed to recover');
+     });
+     mark('missing head and weapon isolated, original appearance restored on retry');
      if(legacy){
        const look=await page.evaluate(async()=>{
          const {openLocalStore}=await import('./offline-api/local-store.mjs');

@@ -94,7 +94,23 @@ def protect_legacy_hair(output):
     # A legacy ID can be absent or even resolve to an inherited object member.
     render = ("const o=_1(t,e.gender),requestedHead=lV(e.gender,e.hair),"
               "s=requestedHead?.json?requestedHead:lV(e.gender,1);")
-    chunk.write_text(source.replace(lookup, render), encoding="utf-8")
+    # A rejected optional layer must not reject the whole character. Keep
+    # the native loader's retry/eviction and never cache a substitute under
+    # the requested ID. The body and fallback head are still required.
+    patches = (
+        (lookup, render),
+        ("i=b=>b?C0(b,0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]",
+         "i=b=>b?C0(b,0).catch(()=>void 0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]"),
+        ("C0(o.json,e.cloth),C0(s.json,e.hairColor),",
+         "C0(o.json,e.cloth),C0(s.json,e.hairColor).catch(err=>{"
+         "const fallback=lV(e.gender,1);if(fallback.json===s.json)throw err;"
+         "return C0(fallback.json,e.hairColor)}),"),
+    )
+    for original, replacement in patches:
+        if source.count(original) != 1:
+            raise SystemExit("Unexpected character renderer layer")
+        source = source.replace(original, replacement)
+    chunk.write_text(source, encoding="utf-8")
 
 
 def unify_offline_module(output):

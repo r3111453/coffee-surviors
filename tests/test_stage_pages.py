@@ -102,7 +102,9 @@ class StageTest(unittest.TestCase):
 
     def add_renderer(self):
         chunk = self.client / "build/soul_linker-fixture.js"
-        chunk.write_text("const o=_1(t,e.gender),s=lV(e.gender,e.hair);")
+        chunk.write_text("const o=_1(t,e.gender),s=lV(e.gender,e.hair);"
+                         "const i=b=>b?C0(b,0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop];"
+                         "Promise.all([C0(o.json,e.cloth),C0(s.json,e.hairColor),i(a.weapon)])")
         parts = self.client / "assets/parts"
         parts.mkdir()
         heads = {}
@@ -120,6 +122,12 @@ class StageTest(unittest.TestCase):
         self.add_renderer()
         (self.client / "assets/parts/head_1_m.pal.png").unlink()
         with self.assertRaisesRegex(SystemExit, "Missing fallback"):
+            stage.protect_legacy_hair(self.client)
+
+    def test_changed_equipment_loader_blocks_publication(self):
+        chunk = self.add_renderer()
+        chunk.write_text(chunk.read_text().replace("C0(b,0)", "newLoader(b)"))
+        with self.assertRaisesRegex(SystemExit, "Unexpected character renderer layer"):
             stage.protect_legacy_hair(self.client)
 
     def test_changed_renderer_blocks_publication(self):
