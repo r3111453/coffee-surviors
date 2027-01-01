@@ -33,6 +33,8 @@ exports.prepare=async(page,root,stage)=>{
   // Software WebGL can spend several seconds per frame. Keep the fast
   // settlement check by default, with a separate terrain regression mode.
   const render=process.argv.includes('--story-render');
+  const active=process.argv.includes('--story-settings');
+
   const geometryErrors=[];
   if(render)page.on('console',message=>{
     if(/BufferGeometry.*NaN/.test(message.text()))geometryErrors.push(message.text().slice(0,160));
@@ -67,7 +69,7 @@ exports.prepare=async(page,root,stage)=>{
     };
     const save=Ys;
     Ys=function(force=false,periodic=false){
-      if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4()});
+      if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4(),afterResume:!!window.storyTrace.resumed&&W?.state==="playing"});
       return save(force,periodic);
     };
     window.storyTest={start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
@@ -84,18 +86,67 @@ exports.prepare=async(page,root,stage)=>{
       return false;
     },null,{timeout:90000,polling:100});
     console.log('ENTRY: opening dialogue ready');
-    await page.evaluate(()=>{
+    if(active){
+      // Keep the castle intro pending. Isolate one encounter from the
+      // ten-level draft and timed assault. Ship follows its own opening.
+      if(stage==='prt_castle')await page.evaluate(()=>{
+        const g=storyTest.game();
+        g.spawnHold=true;
+        g.story.hush();
+        g.story.end();
+      });
+      await page.waitForFunction(()=>{
+        const g=storyTest.game();
+        if(g.state==='playing')return true;
+        if(g.story.sayDone)g.story.advance();
+        else g.story.update(1);
+        return false;
+      },null,{timeout:90000,polling:100});
+      console.log('ENTRY: free play started');
+    }
+    await page.evaluate(active=>{
       const g=storyTest.game();
-      g.state='cutscene';g.time=1;
+      if(!active){g.state='cutscene';g.time=1}
+      else if(g.state!=='playing')throw Error('expected active play');
+      window.storyTrace={calls:[],writes:[],rev:storyTest.revision(),time:g.time};
       const enemy=g.storySpawn(g.script.waves[0].pool[0],g.player.x+100,g.player.y);
       if(!enemy)throw Error('missing story enemy');
       g.killEnemy(enemy);
-      // Keep the run open through one genuine autosave interval. Exercise
-      // the pagehide handler separately without destroying the test page.
-      window.storyTrace={calls:[],writes:[],rev:storyTest.revision()};
+    },active);
+    const damageNumbers=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('ro-survivors:settings')).damageNumbers);
+    if(active){
+      assert.equal(await damageNumbers(),false);
+      await page.keyboard.press('Escape');
+      await page.locator('#btn-pause-options').click();
+      await page.locator('[data-opt-tab="game"]').click();
+      await page.locator('label:has([data-check="damageNumbers"]) .opt-switch').click();
+      await page.locator('#opt-close').click();
+      await page.locator('#btn-resume').click();
+      assert.equal(await damageNumbers(),true);
+      await page.waitForFunction(()=>storyTest.game().state==='playing'&&storyTest.game().time>storyTrace.time);
+      console.log('ENTRY: resumed with damage numbers enabled');
+    }
+    await page.evaluate(()=>{
+      // Require a new periodic check after returning from the menu.
+      storyTrace.resumed=true;
       window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
     });
-    await page.waitForFunction(()=>storyTrace.calls.some(c=>c.periodic),null,{timeout:45000,polling:200});
+    if(active&&stage==='prt_castle'){
+      // XP from this enemy can open a level picker. Let the native UI
+      // consume it before checking the next active-play autosave.
+      await page.waitForFunction(()=>storyTest.game().state==='levelup',null,{timeout:15000});
+      for(let i=0;i<12;i++){
+        const state=await page.evaluate(()=>storyTest.game().state);
+        if(state==='playing')break;
+        assert.equal(state,'levelup');
+        await page.waitForTimeout(1200);
+        await page.keyboard.press('1');
+        console.log('ENTRY: level choice',i+1);
+        await page.waitForTimeout(450);
+      }
+      await page.waitForFunction(()=>storyTest.game().state==='playing',null,{timeout:5000});
+    }
+    await page.waitForFunction(active=>storyTrace.calls.some(c=>c.periodic&&(!active||c.afterResume)),active,{timeout:45000,polling:200});
     const trace=await page.evaluate(()=>({...storyTrace,current:storyTest.revision()}));
     assert.ok(trace.calls.some(c=>c.force&&!c.periodic),'pagehide save check');
     assert.ok(trace.calls.every(c=>c.clean),'unexpected dirty document after one kill');
@@ -104,6 +155,7 @@ exports.prepare=async(page,root,stage)=>{
     console.log('ENTRY: pagehide and periodic checks left the open run unchanged');
     await page.evaluate(()=>{
       const g=storyTest.game();
+      if(g.stageId==='prt_castle'&&g.state==='playing')g.story.begin(); // Restore the normal ending camera and dialogue layer.
       g.story.hush();
       g.story.ending().catch(e=>window.storyFailure=e.message);
     });
@@ -159,6 +211,7 @@ exports.prepare=async(page,root,stage)=>{
     const {result,paid}=await journal.finish(body);
     await page.evaluate(reply=>window.acknowledge(reply),paid);
     await page.waitForFunction(rev=>storyTest.revision()===rev&&!storyTest.pending(),paid.rev,{timeout:15000,polling:100});
+    if(active)assert.equal(await damageNumbers(),true);
     assert.equal(result.reply.storyItems.length,1);
     const [c]=JSON.parse(result.next.doc['characters.v1']);
     assert.equal(c.job,fixture.job,'chosen job');
