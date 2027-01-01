@@ -12,26 +12,37 @@ exports.prepare=async(page,root,stage)=>{
   assert.ok(['sunken_story','prt_castle'].includes(stage));
   const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&
     f.job===(stage==='prt_castle'?'knight':'swordsman'));
-  const id='isolated-'+stage;
-  let profile;
-  await page.exposeFunction('openStoryTest',(request,doc)=>{
+  const journal=await require('./story-durable.cjs')(page,host);
+  let id;
+  await page.exposeFunction('openStoryTest',async(request,doc,rev)=>{
     assert.equal(request.char,fixture.char);
     assert.equal(request.stage,stage);
-    assert.equal(profile,undefined);
-    profile={doc,rev:1,runs:[]};
-    const {context,reply}=host({profile,request,id,now:Date.now()});
-    profile.runs.push({id,key:request.key,state:'open',context});
+    assert.equal(id,undefined);
+    assert.ok(Number.isSafeInteger(rev)&&rev>=0);
+    const reply=await journal.open(request,doc,rev);
+    id=reply.run;
     return reply;
   });
   const file='main-B5fPZH1M.js';
   const source=fs.readFileSync(path.join(root,'build',file),'utf8');
-  // Substitute only the run endpoint. Observe the live game before the original
+  // Isolate run opening and final save on the test page. Observe the live game before the original
   // end handler mutates the character, independently of the proposed document.
   const anchor='o=await WR()(JC()+e,';
   assert.equal(source.split(anchor).length,2);
   // Software WebGL can spend several seconds per frame. Keep the original
   // actors and UI, but omit the 3D draw pass during this settlement test.
-  const code=source.replaceAll('this.world3d.render(this.entityLayer)','this.story||this.world3d.render(this.entityLayer)').replace(anchor,'o=e==="run"?Response.json(await window.openStoryTest(t,Jc())):await WR()(JC()+e,')+`
+  // Flush pending character-selection edits before freezing the test snapshot.
+  // The regular autosave can otherwise advance the UI revision after opening.
+  const transport=`
+    if(e==="run")await Ys();
+    o=e==="run"?Response.json(await window.openStoryTest(t,Jc(),Kt(se.id).rev)):
+      e==="save"&&t?.run?Response.json(await window.captureSave(t)):
+      await WR()(JC()+e,`;
+  const code=source.replaceAll('this.world3d.render(this.entityLayer)','this.story||this.world3d.render(this.entityLayer)').replace(anchor,transport)+`
+    window.captureSave=body=>new Promise(resolve=>{
+      window.finalBody=JSON.parse(JSON.stringify(body));
+      window.acknowledge=resolve;
+    });
     const originalEnd=Pc;
     Pc=function(win,...rest){
       if(W?.story&&!Js){
@@ -43,7 +54,7 @@ exports.prepare=async(page,root,stage)=>{
         window.storyResult.next=Jc();
       }else return originalEnd(win,...rest);
     };
-    window.storyTest={start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W};
+    window.storyTest={start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
@@ -105,12 +116,19 @@ exports.prepare=async(page,root,stage)=>{
     assert.equal(picks,stage==='prt_castle'?2:1,'promotion and reward picks');
     assert.equal(report.win,true,'native win');
     assert.equal(report.kills,1);
-    const result=host({profile,id,next,report,now:Date.now()});
+    assert.equal(report.run,id);
+    await page.waitForFunction(()=>!!window.finalBody,null,{timeout:15000,polling:100});
+    const body=await page.evaluate(()=>window.finalBody);
+    assert.equal(body.run,id);
+    assert.deepEqual(body.doc,next,'outgoing document matches the original ending');
+    const {result,paid}=await journal.finish(report,body);
+    await page.evaluate(reply=>window.acknowledge(reply),paid);
+    await page.waitForFunction(rev=>storyTest.revision()===rev&&!storyTest.pending(),paid.rev,{timeout:15000,polling:100});
     assert.equal(result.reply.storyItems.length,1);
     const [c]=JSON.parse(result.next.doc['characters.v1']);
     assert.equal(c.job,fixture.job,'chosen job');
     assert.equal(c.record.wins,1);
     assert.ok(c.stagesCleared.includes(stage));
-    console.log('PASS: '+stage+' original ending and isolated journal, four altered reports and replay rejected');
+    console.log('PASS: '+stage+' original ending, interrupted save, IndexedDB retry and relogin, four altered reports and replay rejected');
   }};
 };
