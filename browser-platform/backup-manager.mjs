@@ -54,19 +54,67 @@ review.setAttribute('role','status');
 review.style.whiteSpace='pre-line';
 review.style.overflowWrap='anywhere';
 $('selected-file').after(review);
+// Compare item instances, not their position or catalog number. Unknown
+// layouts must not prevent the user from exporting or restoring a backup.
+function inventoryById(items){
+  if(!Array.isArray(items))return null;
+  const index=new Map();
+  for(const item of items){
+    if(typeof item?.uid!=='string'||!item.uid||index.has(item.uid))return null;
+    index.set(item.uid,item);
+  }
+  return index;
+}
+function reviewAccount(lines){
+  if(!Object.hasOwn(current.doc,'account.v1'))return;
+  if(!Object.hasOwn(selected.doc,'account.v1')){
+    lines.push('注意：備份缺少目前的帳號資料，倉庫與貨幣可能遺失。');
+    return;
+  }
+  let before,after;
+  try{
+    before=JSON.parse(current.doc['account.v1']);
+    after=JSON.parse(selected.doc['account.v1']);
+  }catch{
+    lines.push('無法比對帳號資料，請先匯出目前存檔。');
+    return;
+  }
+  if(Number.isSafeInteger(before?.kafra)&&before.kafra>0){
+    if(!Number.isSafeInteger(after.kafra))lines.push('無法比對備份中的卡普拉點數。');
+    else if(after.kafra<before.kafra)lines.push('卡普拉點數 '+before.kafra+' → '+after.kafra+'。');
+  }
+  if(!before?.inventory?.length)return;
+  if(!Object.hasOwn(after,'inventory')){
+    lines.push('注意：備份缺少物品清單。');
+    return;
+  }
+  const old=inventoryById(before.inventory),next=inventoryById(after.inventory);
+  if(!old||!next){
+    lines.push('無法比對物品識別碼，請先匯出目前存檔。');
+    return;
+  }
+  let missing=0,lower=0;
+  for(const [uid,item] of old){
+    const other=next.get(uid);
+    if(!other||other.itemId!==item.itemId)missing++;
+    else if(Number.isSafeInteger(item.refine)&&Number.isSafeInteger(other.refine??0)&&
+            item.refine>(other.refine??0))lower++;
+  }
+  if(missing)lines.push('備份缺少目前的 '+missing+' 件物品。');
+  if(lower)lines.push('精煉等級降低：'+lower+' 件。');
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
   const incoming=backupRoster(selected.doc);
   const lines=[];
-  if(Object.hasOwn(current.doc,'account.v1')&&!Object.hasOwn(selected.doc,'account.v1'))
-    lines.push('注意：備份缺少目前的帳號資料，倉庫與貨幣可能遺失。');
+  reviewAccount(lines);
   let existing;
   try{existing=backupRoster(current.doc);}
   catch{lines.push('目前角色清單無法讀取，請先匯出存檔再還原。');}
   if(existing){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
-    const missing=[],lower=[],changed=[];
+    const missing=[],lower=[],changed=[],gear=[];
     for(const [id,c] of existing){
       const next=incoming.get(id);
       const label=typeof c.name==='string'&&c.name?c.name:id;
@@ -75,10 +123,17 @@ function reviewProgress(){
         if(Number.isSafeInteger(c[field])&&Number.isSafeInteger(next[field])&&next[field]<c[field])
           lower.push(label+'（'+title+' '+c[field]+' → '+next[field]+'）');
       }
+      const slots=new Set([...Object.keys(c.equipped??{}),...Object.keys(next.equipped??{})]);
+      for(const slot of slots){
+        if((c.equipped?.[slot]??null)!==(next.equipped?.[slot]??null)){
+          gear.push(label);break;
+        }
+      }
       if(c.job!==next.job||c.promotion!==next.promotion)changed.push(label);
     }
     if(missing.length)lines.push('還原後將移除：'+missing.join('、')+'。');
     if(lower.length)lines.push('等級降低：'+lower.join('、')+'。');
+    if(gear.length)lines.push('穿戴配置不同：'+gear.join('、')+'。');
     if(changed.length)lines.push('職業或轉職狀態不同：'+changed.join('、')+'。');
   }
   lines.push('還原會取代整份存檔，不會合併角色或道具。');

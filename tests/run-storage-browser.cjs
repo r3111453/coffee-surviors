@@ -263,19 +263,41 @@ async function backupManagerTest(browser,origin){
     const review=page.locator('#progress-review');
     const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
-    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42},
+    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
-    const original={'characters.v1':JSON.stringify(roster),'account.v1':'{"inventory":[]}'};
+    const gear=[{uid:'blade',itemId:1101,refine:7},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
+    const original={'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250})};
     await selectDoc(original);await waitStatus('尚未還原');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.equal(await review.textContent(),'');
+    const compareAccount=async account=>{
+      await selectDoc({...original,'account.v1':JSON.stringify(account)});
+      await waitStatus('尚未還原');
+      await page.locator('#confirm:enabled').waitFor();
+      assert.ok(await page.locator('#restore').isDisabled());
+      return review.textContent();
+    };
+    const losses=await compareAccount({kafra:50,inventory:[
+      {uid:'new',itemId:1101},{uid:'shield',itemId:2101},{...gear[0],refine:6}
+    ]});
+    for(const warning of ['卡普拉點數 250 → 50','缺少目前的 1 件物品','精煉等級降低：2 件'])
+      assert.ok(losses.includes(warning),warning);
+    assert.doesNotMatch(losses,/穿戴配置/);
+    checked('same-size replacement and lost refinements identified by UID, including omitted zero rank');
+    await page.locator('#confirm').check();
+    const reordered=await compareAccount({kafra:300,inventory:[gear[2],gear[1],{...gear[0],refine:8}]});
+    assert.doesNotMatch(reordered,/精煉|卡普拉|缺少|無法比對/);
+    assert.match(await compareAccount({inventory:[gear[0],gear[0]]}),/無法比對/);
+    assert.match(await compareAccount({}),/缺少物品清單/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('reordering and upgrades avoid loss warnings, incomplete accounts flagged without writes');
     const candidate={'characters.v1':JSON.stringify([
-      {...roster[1],id:'other'},{...roster[0],job:'future',level:76,jobLevel:12,skills:{opaque:5}}
+      {...roster[1],id:'other'},{...roster[0],job:'future',equipped:{weapon:'spare'},level:76,jobLevel:12,skills:{opaque:5}}
     ]),'future.v4':'{ "opaque": 1 }'};
     await selectDoc(candidate);await waitStatus('尚未還原');
     const message=await review.textContent();
     for(const phrase of ['缺少目前的帳號資料','目前 2 人，備份 2 人','還原後將移除：乙',
-      '<b>甲</b>（角色等級 90 → 76）','職業等級 42 → 12','職業或轉職狀態不同：<b>甲</b>'])
+      '<b>甲</b>（角色等級 90 → 76）','職業等級 42 → 12','職業或轉職狀態不同：<b>甲</b>','穿戴配置不同：<b>甲</b>'])
       assert.ok(message.includes(phrase),phrase);
     assert.equal(await review.locator('b').count(),0);
     checked('equal-size rosters compared by ID, names rendered as text and job, account and level changes shown');

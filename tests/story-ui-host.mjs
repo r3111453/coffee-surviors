@@ -8,11 +8,17 @@ import assert from 'node:assert/strict';
 
 // Optional level 70 swordsman fixture. Spend existing points through the
 // original rule checks before opening the run, never during combat.
-if(process.argv.includes('--defender')){
+const attacker=process.argv.includes('--attacker');
+if(attacker||process.argv.includes('--defender')){
   const [c]=JSON.parse(readFileSync(0,'utf8'));
   assert.equal(c.job,'swordsman');
-  Object.assign(c.stats,{vit:80,str:58});
+  Object.assign(c.stats,attacker?{str:90,vit:20}:{vit:80,str:58});
   assert.ok(rules.cr(c.level,c.stats)>=0);
+  if(attacker){
+    assert.deepEqual(c.talents,{});
+    writeFileSync(1,JSON.stringify([c]));
+    process.exit(0);
+  }
   const priority=n=>['swordsman.2.provoke_area','swordsman.2.taunt'].includes(n.id)?100:n.row;
   const defence=Object.values(rules.d).filter(n=>n.job===c.job&&n.branch===2)
     .sort((a,b)=>priority(a)-priority(b));

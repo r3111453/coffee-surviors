@@ -23,7 +23,7 @@ async function siege(page){
       held.add(key);
     }
   }
-  let target=0,levels=0,logAt=0;
+  let target=0,levels=0,logAt=0,start;
   const until=Date.now()+300000;
   try{
     while(Date.now()<until){
@@ -33,7 +33,9 @@ async function siege(page){
           x:p.x/storyTest.cell-.5,y:p.y/storyTest.cell-.5,left:g.pendingLevelUps,level:g.level};
       });
       if(s.t>=logAt){console.log('ENTRY: siege',JSON.stringify(s));logAt+=5}
+      start??=s;
       if(s.dead){
+        assert.ok(target>0||Math.hypot(s.x-start.x,s.y-start.y)>3,'expected movement before defeat');
         assert.ok(s.kills>0&&levels>0&&s.level>=11+levels);
         console.log('ENTRY: mobile defence defeat',s.t,s.kills,levels);
         return true;
@@ -139,12 +141,15 @@ exports.prepare=async(page,root,stage)=>{
   const active=process.argv.includes('--story-settings');
 
   let loss=process.argv.includes('--story-defeat');
-  const fullSiege=process.argv.includes('--story-siege');
+  const mobileLoss=process.argv.includes('--story-siege-defeat');
+  const defender=process.argv.includes('--story-siege');
+  assert.ok(!(mobileLoss&&defender));
+  const fullSiege=defender||mobileLoss;
   if(fullSiege)assert.ok(!loss&&!process.argv.includes('--story-defence'));
   const draft=fullSiege||loss||process.argv.includes('--story-defence');
   if(draft)assert.ok(stage==='prt_castle'&&!active,'Use --story-defence with castle alone');
   if(fullSiege){
-    fixture.before['characters.v1']=execFileSync(process.execPath,[path.join(__dirname,'story-ui-host.mjs'),'--defender'],{
+    fixture.before['characters.v1']=execFileSync(process.execPath,[path.join(__dirname,'story-ui-host.mjs'),mobileLoss?'--attacker':'--defender'],{
       input:fixture.before['characters.v1'],encoding:'utf8',timeout:30000
     });
   }
@@ -246,6 +251,7 @@ exports.prepare=async(page,root,stage)=>{
       window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
     });
     if(fullSiege)loss=await siege(page);
+    if(mobileLoss)assert.ok(loss,'attacker survived, mobile defeat was not tested');
     if(active&&stage==='prt_castle'){
       // XP from this enemy can open a level picker. Let the native UI
       // consume it before checking the next active-play autosave.
