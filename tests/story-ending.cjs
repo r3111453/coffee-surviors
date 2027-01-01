@@ -1,6 +1,7 @@
 // Only used by the opt-in local smoke test, never included in the staged client.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
+const waitForLocalRead=require('./wait-for-local-read.cjs');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 function host(input){
@@ -143,8 +144,12 @@ async function castleOpening(page,loss,fullSiege){
 }
 exports.prepare=async(page,root,stage)=>{
   assert.ok(['sunken_story','prt_castle'].includes(stage));
-  const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&
-    f.job===(stage==='prt_castle'?'knight':'swordsman'));
+  const target=process.argv.find(arg=>arg.startsWith('--story-job='))?.slice(12);
+  if(target!==undefined)assert.equal(stage,'prt_castle');
+  const job=target??(stage==='prt_castle'?'knight':'swordsman');
+  const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&f.job===job);
+  assert.ok(fixture,'Missing story fixture for '+job);
+  const title=require('../admin/talents.json').jobs.find(j=>j.id===job).name;
   const sockets=process.argv.includes('--story-sockets');
   const swap=sockets||process.argv.includes('--story-equip');
   const weapon='castle-spare';
@@ -255,7 +260,7 @@ exports.prepare=async(page,root,stage)=>{
       await page.locator('#charpanel [data-slot="weapon"]').click();
       await page.locator(`#cp-eq-list .cand[data-uid="${weapon}"] button`).filter({hasText:'裝備'}).click();
       await page.locator('#cp-back').click();
-      const stored=await page.waitForFunction(async uid=>{
+      const stored=await waitForLocalRead(page,async uid=>{
         const {openLocalStore}=await import('./offline-api/local-store.mjs');
         const store=await openLocalStore();
         try{
@@ -263,9 +268,8 @@ exports.prepare=async(page,root,stage)=>{
           if(JSON.parse(value.doc['characters.v1'])[0].equipped.weapon!==uid)return false;
           return JSON.parse(value.doc['account.v1']).inventory.filter(x=>x.uid===uid);
         }finally{store.close()}
-      },weapon,{timeout:15000,polling:300});
-      assert.deepEqual(await stored.jsonValue(),[spare]);
-      await stored.dispose();
+      },weapon,{timeout:15000});
+      assert.deepEqual(stored,[spare],'expected persisted town weapon before story');
       console.log('ENTRY: equipped refined spare through town and verified IndexedDB');
     }
     await page.evaluate(stage=>{void storyTest.start(stage)},stage);
@@ -368,10 +372,10 @@ exports.prepare=async(page,root,stage)=>{
         await page.evaluate(ms=>new Promise(resolve=>setTimeout(resolve,ms)),delay);
         // The UI may include a second copy of a card with no click handler.
         // Exercise the live native handler independently of overlay hit testing.
-        const promotion=stage==='prt_castle'&&picks===0;
+        const promotion=stage==='prt_castle'&&picks===0?title:null;
         const choice=await cards.evaluateAll((nodes,promotion)=>{
           const live=nodes.filter(node=>typeof node.onclick==='function');
-          const card=promotion?live.find(n=>n.querySelector('.pk-name').textContent==='騎士'):live[0];
+          const card=promotion?live.find(n=>n.querySelector('.pk-name').textContent===promotion):live[0];
           if(!card)throw Error('No matching live card among '+nodes.length+' cards');
           const name=card.querySelector('.pk-name').textContent;
           card.click();

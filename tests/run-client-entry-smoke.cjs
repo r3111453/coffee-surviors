@@ -5,6 +5,7 @@ const http=require('node:http');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const fs=require('node:fs');
+const waitForLocalRead=require('./wait-for-local-read.cjs');
 const {chromium}=require('playwright');
 const full=process.argv[2]==='--pages';
 const root=path.resolve(full?process.argv[3]:path.resolve(__dirname,'../client'));
@@ -210,7 +211,7 @@ async function main(){
    await page.locator('#sp-login [name=password]').fill('test-only-password',{timeout:10000});
    await clickControl('#sp-login button[type=submit]');
    // Verify the actual UI request caused a new local session, without logging it.
-   await page.waitForFunction(async previous=>{
+   await waitForLocalRead(page,async previous=>{
      const {openLocalStore}=await import('./offline-api/local-store.mjs');
      const store=await openLocalStore();
      try{const record=await store.read('local-profile');return !!record?.value.session&&record.value.session!==previous;}
@@ -246,7 +247,7 @@ async function main(){
      await clickControl('#btn-create');
      await page.locator('#cc-name').fill('EntrySmoke',{timeout:12000});
      await clickControl('#cc-ok');
-     await page.waitForFunction(async()=>{
+     await waitForLocalRead(page,async()=>{
        const {openLocalStore}=await import('./offline-api/local-store.mjs');
        const store=await openLocalStore();
        try{
@@ -468,7 +469,7 @@ async function main(){
      await page.removeLocatorHandler(challenge);
      mark('original solo difficulty confirmed');
      await page.locator('#hud').waitFor({state:'visible',timeout:25000});
-     await page.waitForFunction(async()=>{
+     await waitForLocalRead(page,async()=>{
        const {openLocalStore}=await import('./offline-api/local-store.mjs');
        const store=await openLocalStore();
        try{return (await store.read('local-profile'))?.value?.runs?.some(run=>run.state==='open')===true;}

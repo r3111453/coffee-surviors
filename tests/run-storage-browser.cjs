@@ -263,7 +263,8 @@ async function backupManagerTest(browser,origin){
     const review=page.locator('#progress-review');
     const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
-    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'}},
+    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'},
+      spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
     const gear=[{uid:'blade',itemId:1101,refine:7,
       cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
@@ -306,6 +307,31 @@ async function backupManagerTest(browser,origin){
     assert.match(await compareAccount({}),/缺少物品清單/);
     assert.deepEqual((await readDownload('#export-current')).doc,original);
     checked('reordering and upgrades avoid loss warnings, incomplete accounts flagged without writes');
+    const compareBuild=async changes=>{
+      await selectDoc({...original,'characters.v1':JSON.stringify([
+        {...roster[1],talents:{}},{...roster[0],...changes}
+      ])});
+      await waitStatus('尚未還原');
+      await page.locator('#confirm:enabled').waitFor();
+      assert.ok(await page.locator('#restore').isDisabled());
+      return review.textContent();
+    };
+    await page.locator('#confirm').check();
+    const moved=await compareBuild({spec:1,talents:{'swordsman.0.sword_mastery':2,'knight.1.s1':2}});
+    assert.ok(moved.includes('專精不同：<b>甲</b>。'));
+    assert.ok(moved.includes('天賦降低或移除：<b>甲</b>（2 項）。'));
+    assert.equal(await review.locator('b').count(),0);
+    assert.doesNotMatch(moved,/職業或轉職|等級降低/);
+    const reset=await compareBuild({talents:undefined,spec:undefined});
+    assert.match(reset,/專精不同/);
+    assert.match(reset,/天賦降低或移除：.*（2 項）/);
+    checked('rank losses detected across inherited and promoted talents even at equal total points, including spec zero');
+    assert.doesNotMatch(await compareBuild({talents:{'knight.0.s1':1,'swordsman.0.sword_mastery':4}}),/專精|天賦/);
+    for(const talents of [[1],{'future':{rank:1}},{'future':-1}]){
+      assert.match(await compareBuild({talents}),/無法完整比對天賦/);
+    }
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('rank upgrades, reordered keys and legacy empty trees compare cleanly, unknown shapes warn without writes');
     const candidate={'characters.v1':JSON.stringify([
       {...roster[1],id:'other'},{...roster[0],job:'future',equipped:{weapon:'spare'},level:76,jobLevel:12,skills:{opaque:5}}
     ]),'future.v4':'{ "opaque": 1 }'};

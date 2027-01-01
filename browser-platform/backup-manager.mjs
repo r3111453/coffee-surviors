@@ -132,6 +132,19 @@ function reviewAccount(lines){
   }
   if(unknown)lines.push('無法完整比對插卡、寶石或附加屬性，請先匯出目前存檔。');
 }
+// Count decreases per node, including inherited talents. Reallocating
+// the same number of points can still remove a learned skill.
+function talentLosses(before={},after={}){
+  for(const tree of [before,after]){
+    if(!tree||typeof tree!=='object'||Array.isArray(tree)||
+       Object.values(tree).some(rank=>!Number.isSafeInteger(rank)||rank<0))return null;
+  }
+  let lost=0;
+  for(const [id,rank] of Object.entries(before)){
+    if(rank>(Object.hasOwn(after,id)?after[id]:0))lost++;
+  }
+  return lost;
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
@@ -144,6 +157,7 @@ function reviewProgress(){
   if(existing){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
     const missing=[],lower=[],changed=[],gear=[];
+    const specs=[],losses=[],unknown=[];
     for(const [id,c] of existing){
       const next=incoming.get(id);
       const label=typeof c.name==='string'&&c.name?c.name:id;
@@ -158,11 +172,18 @@ function reviewProgress(){
           gear.push(label);break;
         }
       }
+      if((c.spec??null)!==(next.spec??null))specs.push(label);
+      const lost=talentLosses(c.talents,next.talents);
+      if(lost===null)unknown.push(label);
+      else if(lost)losses.push(label+'（'+lost+' 項）');
       if(c.job!==next.job||c.promotion!==next.promotion)changed.push(label);
     }
     if(missing.length)lines.push('還原後將移除：'+missing.join('、')+'。');
     if(lower.length)lines.push('等級降低：'+lower.join('、')+'。');
     if(gear.length)lines.push('穿戴配置不同：'+gear.join('、')+'。');
+    if(specs.length)lines.push('專精不同：'+specs.join('、')+'。');
+    if(losses.length)lines.push('天賦降低或移除：'+losses.join('、')+'。');
+    if(unknown.length)lines.push('無法完整比對天賦：'+unknown.join('、')+'。請先匯出目前存檔。');
     if(changed.length)lines.push('職業或轉職狀態不同：'+changed.join('、')+'。');
   }
   lines.push('還原會取代整份存檔，不會合併角色或道具。');
