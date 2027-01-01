@@ -117,6 +117,18 @@ exports.prepare=async(page,root,stage)=>{
   assert.ok(['sunken_story','prt_castle'].includes(stage));
   const fixture=require('../var/story-fixtures.json').find(f=>f.stage===stage&&f.gender==='f'&&
     f.job===(stage==='prt_castle'?'knight':'swordsman'));
+  const swap=process.argv.includes('--story-equip');
+  const weapon='castle-spare';
+  let opening;
+  if(swap){
+    assert.equal(stage,'prt_castle');
+    const account=JSON.parse(fixture.before['account.v1']);
+    const [c]=JSON.parse(fixture.before['characters.v1']);
+    const starter=account.inventory.find(x=>x.uid===c.equipped.weapon);
+    assert.equal(starter.itemId,1101);
+    account.inventory.push({...starter,uid:weapon,refine:3});
+    fixture.before['account.v1']=JSON.stringify(account);
+  }
   const journal=await require('./story-durable.cjs')(page,host);
   let id;
   await page.exposeFunction('openStoryTest',async(request,doc,rev)=>{
@@ -124,6 +136,10 @@ exports.prepare=async(page,root,stage)=>{
     assert.equal(request.stage,stage);
     assert.equal(id,undefined);
     assert.ok(Number.isSafeInteger(rev)&&rev>=0);
+    if(swap){
+      assert.equal(JSON.parse(doc['characters.v1'])[0].equipped.weapon,weapon);
+      opening=structuredClone(doc);
+    }
     const reply=await journal.open(request,doc,rev);
     id=reply.run;
     return reply;
@@ -194,6 +210,26 @@ exports.prepare=async(page,root,stage)=>{
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
+    if(swap){
+      await page.locator('#btn-play').click();
+      await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
+      await page.locator('#loading').waitFor({state:'hidden',timeout:35000});
+      const later=page.getByRole('button',{name:'現在不要',exact:true});
+      if(await later.isVisible())await later.click();
+      await page.locator('#lobby-char').click();
+      await page.locator('#charpanel [data-slot="weapon"]').click();
+      await page.locator(`#cp-eq-list .cand[data-uid="${weapon}"] button`).filter({hasText:'裝備'}).click();
+      await page.locator('#cp-back').click();
+      await page.waitForFunction(async uid=>{
+        const {openLocalStore}=await import('./offline-api/local-store.mjs');
+        const store=await openLocalStore();
+        try{
+          const {value}=await store.read('local-profile');
+          return JSON.parse(value.doc['characters.v1'])[0].equipped.weapon===uid;
+        }finally{store.close()}
+      },weapon,{timeout:15000,polling:300});
+      console.log('ENTRY: equipped refined spare through town and verified IndexedDB');
+    }
     await page.evaluate(stage=>{void storyTest.start(stage)},stage);
     await page.waitForFunction(()=>!!storyTest.game()?.story,null,{timeout:60000,polling:100});
     console.log('ENTRY: story engine started');
@@ -350,15 +386,23 @@ exports.prepare=async(page,root,stage)=>{
     if(active)assert.equal(await damageNumbers(),true);
     assert.equal(result.reply.storyItems.length,loss?0:1);
     const [c]=JSON.parse(result.next.doc['characters.v1']);
+    const baseline=opening??fixture.before;
+    if(swap){
+      assert.deepEqual(c.equipped,JSON.parse(opening['characters.v1'])[0].equipped);
+      const bag=JSON.parse(result.next.doc['account.v1']).inventory;
+      for(const item of JSON.parse(opening['account.v1']).inventory)
+        assert.deepEqual(bag.filter(x=>x.uid===item.uid),[item]);
+      assert.equal(bag.find(x=>x.uid===weapon).refine,3);
+    }
     if(loss){
-      const [old]=JSON.parse(fixture.before['characters.v1']);
+      const [old]=JSON.parse(baseline['characters.v1']);
       for(const key of ['job','jobLevel','equipped','talents','look','localSecondJob','promotion'])
         assert.deepEqual(c[key],old[key],key);
       assert.equal(c.record.wins,0);
       assert.equal(c.record.runs,1);
       assert.equal(c.record.totalKills,report.kills);
       assert.ok(!c.stagesCleared?.includes(stage));
-      assert.deepEqual(JSON.parse(result.next.doc['account.v1']).inventory,JSON.parse(fixture.before['account.v1']).inventory);
+      assert.deepEqual(JSON.parse(result.next.doc['account.v1']).inventory,JSON.parse(baseline['account.v1']).inventory);
     }else{
       assert.equal(c.job,fixture.job,'chosen job');
       assert.equal(c.record.wins,1);

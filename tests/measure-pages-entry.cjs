@@ -52,7 +52,8 @@ async function main(){
       console.log({mode,visibleMs,controlledMs,serverBodyBytes:bytes,heapBytes});
       if(backup){
         assert.ok(moduleResponse.fromServiceWorker());
-        assert.ok((await moduleResponse.text()).includes('精煉等級降低'));
+        const manager=await moduleResponse.text();
+        for(const label of ['精煉等級降低','插卡','寶石','附加屬性'])assert.ok(manager.includes(label),label);
         await page.waitForSelector('#progress-review',{state:'attached'});
       }
       if(backup||mode==='offline')assert.equal(bytes,0);

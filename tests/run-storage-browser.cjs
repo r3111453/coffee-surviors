@@ -265,7 +265,8 @@ async function backupManagerTest(browser,origin){
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
     const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
-    const gear=[{uid:'blade',itemId:1101,refine:7},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
+    const gear=[{uid:'blade',itemId:1101,refine:7,
+      cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
     const original={'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250})};
     await selectDoc(original);await waitStatus('尚未還原');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
@@ -287,6 +288,20 @@ async function backupManagerTest(browser,origin){
     await page.locator('#confirm').check();
     const reordered=await compareAccount({kafra:300,inventory:[gear[2],gear[1],{...gear[0],refine:8}]});
     assert.doesNotMatch(reordered,/精煉|卡普拉|缺少|無法比對/);
+    const changedGear=blade=>compareAccount({kafra:250,inventory:[blade,gear[1],gear[2]]});
+    const socketChanges=await changedGear({...gear[0],cards:[4001],jewels:['g.dmg.1'],
+      affixes:[gear[0].affixes[0],{stat:'skill',skill:'firebolt',value:.1}]});
+    for(const label of ['插卡','寶石','附加屬性'])assert.ok(socketChanges.includes(label+'不同：1 件。'),label);
+    assert.doesNotMatch(socketChanges,/缺少|精煉|穿戴/);
+    const stripped=await changedGear({uid:'blade',itemId:1101,refine:7});
+    assert.match(stripped,/插卡不同：[\s\S]*寶石不同：[\s\S]*附加屬性不同：/);
+    const equivalent=await compareAccount({kafra:250,inventory:[{...gear[1],cards:[],jewels:[],affixes:[]},
+      {...gear[0],affixes:[{value:2.25,stat:'dex'},gear[0].affixes[1]]},gear[2]]});
+    assert.doesNotMatch(equivalent,/插卡|寶石|附加屬性|無法比對/);
+    assert.match(await changedGear({...gear[0],cards:{unknown:1}}),/無法完整比對/);
+    assert.match(await changedGear({...gear[0],affixes:[{stat:'dex',value:2}]}),/附加屬性不同/);
+    checked('socket, jewel and affix changes include duplicates, stripped gear and skill IDs');
+    checked('empty legacy arrays and key order compare cleanly, unknown layouts warn without writes');
     assert.match(await compareAccount({inventory:[gear[0],gear[0]]}),/無法比對/);
     assert.match(await compareAccount({}),/缺少物品清單/);
     assert.deepEqual((await readDownload('#export-current')).doc,original);

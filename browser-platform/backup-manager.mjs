@@ -65,6 +65,23 @@ function inventoryById(items){
   }
   return index;
 }
+// Preserve slot order and repeated cards. Native affixes are flat records.
+// Compare their fields regardless of JSON key order without sorting the save.
+function gearDetailKey(item,field){
+  const values=item[field]??[];
+  if(!Array.isArray(values))return null;
+  if(field!=='affixes'){
+    if(values.some(v=>v!==null&&typeof v!=='string'&&!Number.isSafeInteger(v)))return null;
+    return JSON.stringify(values);
+  }
+  const rows=[];
+  for(const row of values){
+    if(!row||typeof row!=='object'||Array.isArray(row)||
+       Object.values(row).some(v=>v!==null&&typeof v==='object'))return null;
+    rows.push(Object.keys(row).sort().map(key=>[key,row[key]]));
+  }
+  return JSON.stringify(rows);
+}
 function reviewAccount(lines){
   if(!Object.hasOwn(current.doc,'account.v1'))return;
   if(!Object.hasOwn(selected.doc,'account.v1')){
@@ -93,15 +110,27 @@ function reviewAccount(lines){
     lines.push('無法比對物品識別碼，請先匯出目前存檔。');
     return;
   }
-  let missing=0,lower=0;
+  const details=[['cards','插卡'],['jewels','寶石'],['affixes','附加屬性']];
+  const counts=new Map();
+  let missing=0,lower=0,unknown=false;
   for(const [uid,item] of old){
     const other=next.get(uid);
-    if(!other||other.itemId!==item.itemId)missing++;
-    else if(Number.isSafeInteger(item.refine)&&Number.isSafeInteger(other.refine??0)&&
+    if(!other||other.itemId!==item.itemId){missing++;continue;}
+    if(Number.isSafeInteger(item.refine)&&Number.isSafeInteger(other.refine??0)&&
             item.refine>(other.refine??0))lower++;
+    for(const [field,label] of details){
+      if(item[field]==null&&other[field]==null)continue;
+      const a=gearDetailKey(item,field),b=gearDetailKey(other,field);
+      if(a===null||b===null)unknown=true;
+      else if(a!==b)counts.set(label,(counts.get(label)??0)+1);
+    }
   }
   if(missing)lines.push('備份缺少目前的 '+missing+' 件物品。');
   if(lower)lines.push('精煉等級降低：'+lower+' 件。');
+  for(const [,label] of details){
+    if(counts.has(label))lines.push(label+'不同：'+counts.get(label)+' 件。');
+  }
+  if(unknown)lines.push('無法完整比對插卡、寶石或附加屬性，請先匯出目前存檔。');
 }
 function reviewProgress(){
   review.textContent='';
