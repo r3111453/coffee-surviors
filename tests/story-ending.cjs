@@ -51,9 +51,28 @@ async function siege(page){
         await steer([]);
         await page.waitForFunction(()=>document.querySelector('#picker:not(.hidden):not(.closing) .pk-card'),null,{timeout:10000});
         await page.waitForTimeout(1100);
-        await page.keyboard.press('1');
-        await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
-        levels++;
+        // The native skill deity picker shares the level-up state but
+        // consumes no level. Verify the chosen skill instead of expecting -1.
+        console.log('ENTRY: siege picker',s.t,s.level,s.left);
+        if(s.left===0){
+          const skills=await page.evaluate(()=>{
+            const g=storyTest.game();
+            if(!g.skillDeityPending||!g.needsSkillDeity())throw Error('Unexpected picker');
+            return g.skillDeitySkills().map(id=>storyTest.deityBase(id));
+          });
+          assert.ok(skills.length>0);
+          await page.keyboard.press('1');
+          await page.waitForFunction(id=>{
+            const g=storyTest.game();
+            return !g.skillDeityPending&&g.pendingLevelUps===0&&g.runItems.skillDeity()?.item===id;
+          },skills[0],{timeout:5000});
+          console.log('ENTRY: verified skill deity',skills[0],s.level);
+        }else{
+          assert.ok(s.left>0);
+          await page.keyboard.press('1');
+          await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
+          levels++;
+        }
         continue;
       }
       assert.equal(s.state,'playing');
@@ -206,7 +225,7 @@ exports.prepare=async(page,root,stage)=>{
       if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4(),afterResume:!!window.storyTrace.resumed&&W?.state==="playing"});
       return save(force,periodic);
     };
-    window.storyTest={cell:ie,start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
+    window.storyTest={deityBase:id=>id.startsWith('coffee_deity_')?we[id].coffeeBase:id,cell:ie,start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
