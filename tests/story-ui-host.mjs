@@ -6,6 +6,25 @@ import {createStoryJournal} from '../browser-platform/story-run.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 
+// Optional level 70 swordsman fixture. Spend existing points through the
+// original rule checks before opening the run, never during combat.
+if(process.argv.includes('--defender')){
+  const [c]=JSON.parse(readFileSync(0,'utf8'));
+  assert.equal(c.job,'swordsman');
+  Object.assign(c.stats,{vit:80,str:58});
+  assert.ok(rules.cr(c.level,c.stats)>=0);
+  const priority=n=>['swordsman.2.provoke_area','swordsman.2.taunt'].includes(n.id)?100:n.row;
+  const defence=Object.values(rules.d).filter(n=>n.job===c.job&&n.branch===2)
+    .sort((a,b)=>priority(a)-priority(b));
+  for(const n of defence){
+    while(rules.w(n,c.job,c.jobLevel,c.talents,2)){
+      c.talents[n.id]=(c.talents[n.id]??0)+1;
+    }
+  }
+  assert.equal(Object.values(c.talents).reduce((a,b)=>a+b,0),rules.y(c.jobLevel));
+  writeFileSync(1,JSON.stringify([c]));
+  process.exit(0);
+}
 const journal=createStoryJournal({nativeTransaction,jobs:[...rules.J,...rules.c],rules,jobRules:{}});
 const {profile,request,id,now,next,report}=JSON.parse(readFileSync(0,'utf8'));
 if(request){

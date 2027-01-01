@@ -8,9 +8,66 @@ function host(input){
     input:JSON.stringify(input),encoding:'utf8',timeout:30000
   }));
 }
+// Follow the clear central aisle in the throne room with normal movement
+// keys. Leave combat, XP, time and the high orc trigger to the engine.
+async function siege(page){
+  const route=[[62,39],[62,59],[78,59],[78,36],[62,36]];
+  const held=new Set();
+  async function steer(keys){
+    for(const key of held)if(!keys.includes(key)){
+      await page.keyboard.up(key);
+      held.delete(key);
+    }
+    for(const key of keys)if(!held.has(key)){
+      await page.keyboard.down(key);
+      held.add(key);
+    }
+  }
+  let target=0,levels=0,logAt=0;
+  const until=Date.now()+300000;
+  try{
+    while(Date.now()<until){
+      const s=await page.evaluate(()=>{
+        const g=storyTest.game(),p=g.player;
+        return {state:g.state,phase:g.story.phase,t:g.time,kills:g.kills,dead:!!p.dead,
+          x:p.x/storyTest.cell-.5,y:p.y/storyTest.cell-.5,left:g.pendingLevelUps,level:g.level};
+      });
+      if(s.t>=logAt){console.log('ENTRY: siege',JSON.stringify(s));logAt+=5}
+      if(s.dead){
+        assert.ok(s.kills>0&&levels>0&&s.level>=11+levels);
+        console.log('ENTRY: mobile defence defeat',s.t,s.kills,levels);
+        return true;
+      }
+      if(s.phase==='highorc'){
+        assert.ok(s.t>=90&&s.kills>0&&levels>0&&s.level>=11+levels);
+        console.log('ENTRY: natural high orc trigger',s.t,s.kills,levels);
+        return false;
+      }
+      assert.equal(s.phase,'defend');
+
+      if(s.state==='levelup'){
+        await steer([]);
+        await page.waitForFunction(()=>document.querySelector('#picker:not(.hidden):not(.closing) .pk-card'),null,{timeout:10000});
+        await page.waitForTimeout(1100);
+        await page.keyboard.press('1');
+        await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
+        levels++;
+        continue;
+      }
+      assert.equal(s.state,'playing');
+      // Let the opening wave enter melee range before circling the hall.
+      if(!s.kills&&s.t<7.5){await page.waitForTimeout(65);continue}
+      const [x,y]=route[target],dx=x-s.x,dy=y-s.y;
+      if(Math.max(Math.abs(dx),Math.abs(dy))<1.2)target=target===route.length-1?1:target+1;
+      await steer([...(Math.abs(dx)>.8?[dx>0?'d':'a']:[]),...(Math.abs(dy)>.8?[dy>0?'s':'w']:[])]);
+      await page.waitForTimeout(65);
+    }
+    throw Error('Castle defence timed out');
+  }finally{await steer([])}
+}
 // Drive the original wedding, level cards and item roulette. Only dialogue
 // and camera waits are accelerated. Never set levels, inventory or kills.
-async function castleOpening(page,loss){
+async function castleOpening(page,loss,fullSiege){
   await page.evaluate(()=>{
     window.storyTrace={calls:[],writes:[],rev:storyTest.revision()};
   });
@@ -20,7 +77,7 @@ async function castleOpening(page,loss){
     if(g.story.sayDone)g.story.advance();
     else g.story.update(1);
     return false;
-  },null,{timeout:90000,polling:100});
+  },null,{timeout:90000,polling:fullSiege?30:100});
   assert.deepEqual(await page.evaluate(()=>{
     const g=storyTest.game();
     return [g.story.phase,g.level,g.pendingLevelUps,g.time,g.kills];
@@ -40,7 +97,7 @@ async function castleOpening(page,loss){
   console.log('ENTRY: ten castle choices and five story items');
   await page.keyboard.press('Space');
   await page.waitForFunction(()=>storyTest.game().state==='playing',null,{timeout:15000});
-  if(loss)return; // No input. Let the native orcs defeat the stationary starter.
+  if(fullSiege||loss)return; // The caller handles movement or waits for defeat.
   await page.waitForFunction(()=>{
     const g=storyTest.game();
     if(g.story.phase!=='defend'||g.player.dead)throw Error('defence ended before first kill');
@@ -81,9 +138,16 @@ exports.prepare=async(page,root,stage)=>{
   const render=process.argv.includes('--story-render');
   const active=process.argv.includes('--story-settings');
 
-  const loss=process.argv.includes('--story-defeat');
-  const draft=loss||process.argv.includes('--story-defence');
+  let loss=process.argv.includes('--story-defeat');
+  const fullSiege=process.argv.includes('--story-siege');
+  if(fullSiege)assert.ok(!loss&&!process.argv.includes('--story-defence'));
+  const draft=fullSiege||loss||process.argv.includes('--story-defence');
   if(draft)assert.ok(stage==='prt_castle'&&!active,'Use --story-defence with castle alone');
+  if(fullSiege){
+    fixture.before['characters.v1']=execFileSync(process.execPath,[path.join(__dirname,'story-ui-host.mjs'),'--defender'],{
+      input:fixture.before['characters.v1'],encoding:'utf8',timeout:30000
+    });
+  }
   const geometryErrors=[];
   if(render)page.on('console',message=>{
     if(/BufferGeometry.*NaN/.test(message.text()))geometryErrors.push(message.text().slice(0,160));
@@ -121,7 +185,7 @@ exports.prepare=async(page,root,stage)=>{
       if(window.storyTrace)window.storyTrace.calls.push({force,periodic,clean:Y4(),afterResume:!!window.storyTrace.resumed&&W?.state==="playing"});
       return save(force,periodic);
     };
-    window.storyTest={start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
+    window.storyTest={cell:ie,start:stage=>Zi(js()[0],undefined,undefined,stage),game:()=>W,revision:()=>Kt(se.id).rev,pending:()=>Kt(se.id).claim};
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
@@ -135,7 +199,7 @@ exports.prepare=async(page,root,stage)=>{
       return false;
     },null,{timeout:90000,polling:100});
     console.log('ENTRY: opening dialogue ready');
-    if(draft)await castleOpening(page,loss);
+    if(draft)await castleOpening(page,loss,fullSiege);
     if(active){
       // Keep the castle intro pending. Isolate one encounter from the
       // ten-level draft and timed assault. Ship follows its own opening.
@@ -181,6 +245,7 @@ exports.prepare=async(page,root,stage)=>{
       storyTrace.resumed=true;
       window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
     });
+    if(fullSiege)loss=await siege(page);
     if(active&&stage==='prt_castle'){
       // XP from this enemy can open a level picker. Let the native UI
       // consume it before checking the next active-play autosave.
@@ -204,7 +269,7 @@ exports.prepare=async(page,root,stage)=>{
     assert.equal(trace.current,trace.rev);
     console.log('ENTRY: pagehide and periodic checks left the open run unchanged');
     if(loss)await page.waitForFunction(()=>!!window.storyResult?.next,null,{timeout:120000,polling:200});
-    else await page.evaluate(()=>{
+    else if(!fullSiege)await page.evaluate(()=>{
       const g=storyTest.game();
       if(g.stageId==='prt_castle'&&g.state==='playing')g.story.begin(); // Restore the normal ending camera and dialogue layer.
       g.story.hush();
@@ -254,6 +319,10 @@ exports.prepare=async(page,root,stage)=>{
       assert.equal(report.killsBy[report.mvps[0]],undefined);
       assert.equal(picks,stage==='prt_castle'?2:1,'promotion and reward picks');
       assert.equal(report.win,true,'native win');
+    }
+    if(fullSiege){
+      assert.ok(report.level>11&&report.kills>0);
+      if(!loss)assert.ok(report.time>=90);
     }
     if(draft){
       assert.ok(report.level>=11&&report.time>0&&(loss||report.kills>0));

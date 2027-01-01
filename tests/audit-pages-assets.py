@@ -6,8 +6,28 @@ import struct
 from pathlib import Path
 
 
-def audit_characters(root, found, jobs):
-    characters = json.loads((root / 'assets/manifest.json').read_bytes())['characters']
+def equipment_paths(value):
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from equipment_paths(child)
+    elif isinstance(value, str):
+        yield value
+    else:
+        raise ValueError('Invalid equipment reference')
+
+
+def audit_art(root, found, jobs):
+    assets = json.loads((root / 'assets/manifest.json').read_bytes())
+    for group in ('icons', 'sounds', 'bgm', 'maps', 'str', 'fxTextures'):
+        for key, name in assets[group].items():
+            if 'assets/' + name not in found:
+                raise ValueError(f'Missing {group} entry {key}: {name}')
+    for group, field in [('items', 'icon'), ('cards', 'image')]:
+        for key, row in assets[group].items():
+            if 'assets/' + row[field] not in found:
+                raise ValueError(f'Missing {group} image {key}: {row[field]}')
+
+    characters = assets['characters']
     parts = [characters['bodies'][job['id']][gender] for job in jobs for gender in ('m', 'f')]
     for gender in ('m', 'f'):
         heads = characters['heads'][gender]
@@ -17,39 +37,71 @@ def audit_characters(root, found, jobs):
 
     def dimensions(path):
         if path not in found:
-            raise ValueError(f'Missing offline character image: {path}')
+            raise ValueError(f'Missing offline atlas image: {path}')
         with (root / path).open('rb') as image:
             header = image.read(24)
         if len(header) != 24 or header[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
             raise ValueError(f'Invalid PNG header: {path}')
         return struct.unpack('>II', header[16:])
 
-    frames = references = 0
-    for part in parts:
-        path = 'assets/' + part['json']
-        if path not in found:
-            raise ValueError(f'Missing offline character metadata: {path}')
-        atlas = json.loads((root / path).read_bytes())
-        prefix = path.rsplit('/', 1)[0] + '/'
-        width, height = dimensions(prefix + atlas['image'])
-        colors, rows = dimensions(prefix + atlas['palette'])
-        if colors != 256 or not 0 < atlas['palettes'] == part['palettes'] <= rows:
-            raise ValueError(f'Invalid palette: {path}')
-        for index, (x, y, w, h, *_) in enumerate(atlas['frames']):
-            if min(x, y) < 0 or min(w, h) <= 0 or x+w > width or y+h > height:
-                raise ValueError(f'Out-of-bounds frame {index}: {path}')
-            frames += 1
-        actions = atlas['actions']
-        for name in ('idle', 'walk', 'attack', 'cast', 'hurt', 'dead'):
-            if name not in actions or len(actions[name]['dirs']) != 8 or not all(actions[name]['dirs']):
-                raise ValueError(f'Missing directions for {name}: {path}')
-        for name, action in actions.items():
-            for direction in action['dirs']:
-                for index, *_ in direction:
-                    if type(index) is not int or not 0 <= index < len(atlas['frames']):
-                        raise ValueError(f'Invalid {name} frame {index}: {path}')
-                    references += 1
-    print(f'PASS: {len(parts)} character parts, {frames} frames, {references} animation references')
+    # Some classes have different item IDs by gender (e.g. bard).
+    # Require both mappings, without imposing identical keys.
+    for group in ('headgear', 'weapons', 'shields', 'dual'):
+        entries = assets['equipment'][group]
+        if not entries:
+            raise ValueError(f'Empty equipment group: {group}')
+        for key, variants in entries.items():
+            if not variants.get('m') or not variants.get('f'):
+                raise ValueError(f'Missing equipment variant: {group}/{key}')
+
+    # Weapons can share the same atlas across many item IDs.
+    equipment = sorted(set(equipment_paths(assets['equipment'])))
+    groups = {
+        'character': [(part['json'], part['palettes']) for part in parts],
+        'equipment': [(name, None) for name in equipment],
+        'cart': [(name, None) for name in assets['carts']],
+        'sprite': [(name, None) for name in assets['sprites'].values()],
+    }
+    for kind, entries in groups.items():
+        frames = references = hidden = 0
+        for name, expected in entries:
+            path = 'assets/' + name
+            if path not in found:
+                raise ValueError(f'Missing offline {kind} metadata: {path}')
+            atlas = json.loads((root / path).read_bytes())
+            prefix = path.rsplit('/', 1)[0] + '/'
+            width, height = dimensions(prefix + atlas['image'])
+            if kind != 'sprite':
+                colors, rows = dimensions(prefix + atlas['palette'])
+                count = atlas['palettes']
+                if colors != 256 or not 0 < count <= rows or (kind == 'character' and count != expected):
+                    raise ValueError(f'Invalid palette: {path}')
+            for index, (x, y, w, h, *_) in enumerate(atlas['frames']):
+                if min(x, y) < 0 or min(w, h) <= 0 or x+w > width or y+h > height:
+                    raise ValueError(f'Out-of-bounds frame {index}: {path}')
+                frames += 1
+            actions = atlas['actions']
+            if not actions or not atlas['frames']:
+                raise ValueError(f'Empty atlas: {path}')
+            if kind == 'character':
+                for action in ('idle', 'walk', 'attack', 'cast', 'hurt', 'dead'):
+                    if action not in actions:
+                        raise ValueError(f'Missing action {action}: {path}')
+            for action, data in actions.items():
+                dirs = data['dirs']
+                if len(dirs) not in ((1, 8) if kind == 'sprite' else (8,)) or not all(dirs):
+                    raise ValueError(f'Missing directions for {action}: {path}')
+                for direction in dirs:
+                    for frame in direction:
+                        index = frame if kind == 'sprite' else frame[0]
+                        # An equipment layer can be invisible for part of an action.
+                        if kind == 'equipment' and type(index) is int and index == -1:
+                            hidden += 1
+                            continue
+                        if type(index) is not int or not 0 <= index < len(atlas['frames']):
+                            raise ValueError(f'Invalid {action} frame {index}: {path}')
+                        references += 1
+        print(f'PASS: {len(entries)} {kind} atlases, {frames} frames, {references} references, {hidden} hidden')
 
 
 def audit(root, catalog):
@@ -87,7 +139,7 @@ def audit(root, catalog):
     icons = {f"assets/icons/{row['icon']}.png" for row in refs}
     if icons - found:
         raise ValueError(f'Missing job or talent icon: {min(icons - found)}')
-    audit_characters(root, found, catalog['jobs'])
+    audit_art(root, found, catalog['jobs'])
     print(f'PASS: {len(found)} files, {total} bytes, {len(refs)} job and talent references, {len(icons)} icon paths')
 
 
