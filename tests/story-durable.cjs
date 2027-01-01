@@ -5,6 +5,14 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 
 module.exports=async function durable(page,host){
+  const skill=process.argv.find(arg=>arg.startsWith('--story-damage='))?.slice(15);
+  let test;
+  if(skill!==undefined){
+    assert.ok(skill&&process.argv.includes('--story=prt_castle'));
+    const manifest=require('../client/assets/manifest.json');
+    const strs=Object.fromEntries(Object.entries(manifest.str).map(([id,file])=>[id,require('../client/assets/'+file)]));
+    test={skill,effects:{strs,fxTextures:Object.keys(manifest.fxTextures)}};
+  }
   const tab=await page.context().newPage();
   await tab.goto(page.url());
   await page.context().route('**/qa-story-worker.mjs',route=>route.fulfill({
@@ -46,7 +54,7 @@ module.exports=async function durable(page,host){
     const check=(ok,message)=>{if(!ok)throw Error(message)};
     const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     let store,api,token,interrupt=false;
-    async function restart(){
+    async function restart(migrate=false){
       api?.close();
       store=await openLocalStore({name});
       api=await createLocalApi({
@@ -54,6 +62,7 @@ module.exports=async function durable(page,host){
           if(interrupt){interrupt=false;throw Error('test interruption before write')}
           return store.write(...args);
         }},
+        migrateDocument:migrate?doc=>runNativeWorker({doc,body:{op:'secondJobsMigrate'}}):undefined,
         runLifecycle:createSoloRunLifecycle({execute:runNativeWorker}),
         validateDocument:(doc,next)=>runNativeWorker({doc,body:{op:'secondJobsValidate',next,
           jobRules:environment.settings.jobs},talents}),
@@ -83,6 +92,38 @@ module.exports=async function durable(page,host){
       const row=await read();
       await store.write('local-profile',row.revision,{...row.value,doc,rev});
       return send('run',request);
+    };
+    // Keep the promotion receipt and backup intact. Spend only the first
+    // point earned at Job Lv 1, then test combat on the reloaded document.
+    window.learnAndCast=async({skill,effects})=>{
+      await restart(true);
+      const before=(await read()).value;
+      check(before.promotionBackup,'missing promotion');
+      const login=await send('login',credentials);
+      check(login.rev===before.rev&&equal(login.doc,before.doc),'promotion changed on login');
+      const [hero]=JSON.parse(login.doc['characters.v1']);
+      const {d:nodes,w:canLearn}=await import('./build/soul_linker-JI7_ZzFw.js');
+      const root=Object.values(nodes).find(n=>n.job===hero.job&&n.learn===skill&&n.row===0);
+      check(hero.jobLevel===1&&root&&canLearn(root,hero.job,1,hero.talents,root.branch),'illegal starting skill');
+      const patch=rank=>({'characters.v1':JSON.stringify([{...hero,spec:root.branch,
+        talents:{...hero.talents,[root.id]:rank}}])});
+      const save=rank=>({rev:login.rev,wid:crypto.randomUUID(),patch:patch(rank)});
+      const original=await read();
+      await send('save',save(root.maxRank+1),400);
+      check(equal(await read(),original),'invalid talent altered storage');
+      const request=save(1);
+      const paid=await send('save',request);
+      check(paid.rev===login.rev+1&&equal(paid,await send('save',request)),'skill receipt');
+      await restart(true);
+      const fresh=await send('login',credentials);
+      const current=(await read()).value;
+      check(fresh.rev===paid.rev&&equal(fresh.doc,{...login.doc,...request.patch})&&
+        equal(fresh.doc,current.doc)&&equal(current.promotionBackup,before.promotionBackup),'skill or backup lost');
+      const result=await runNativeWorker({action:'damage',args:{doc:fresh.doc,skill,effects}},
+        {workerUrl:'./qa-story-worker.mjs'});
+      check(equal(current,(await read()).value),'combat probe wrote to storage');
+      api.close();
+      return result;
     };
     window.finish=async body=>{
       const original=await read();
@@ -126,6 +167,12 @@ module.exports=async function durable(page,host){
       assert.deepEqual(lookups,[body.run,body.run],'only initial write and retry need a report');
       assert.deepEqual(saved.doc,expected.next.doc);
       assert.deepEqual(saved.reply,expected.reply);
+      if(test){
+        const result=await tab.evaluate(input=>window.learnAndCast(input),test);
+        assert.equal(result.skill,test.skill);
+        assert.ok(result.casts>0&&Number.isFinite(result.damage)&&result.damage>0,JSON.stringify(result));
+        console.log('PASS: promoted skill saved, reloaded and cast',result);
+      }
       await tab.close();
       return {result:expected,paid:saved.paid};
     }

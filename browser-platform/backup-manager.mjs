@@ -145,6 +145,17 @@ function talentLosses(before={},after={}){
   }
   return lost;
 }
+// A replacement can have the same count while losing a specific unlock.
+// Older characters may omit empty histories. Never rewrite either document.
+function missingVictories(before=[],after=[]){
+  for(const ids of [before,after]){
+    if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!id.trim()))return null;
+  }
+  const kept=new Set(after);
+  let missing=0;
+  for(const id of new Set(before))if(!kept.has(id))missing++;
+  return missing;
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
@@ -158,6 +169,7 @@ function reviewProgress(){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
     const missing=[],lower=[],changed=[],gear=[];
     const specs=[],losses=[],unknown=[];
+    const clears=[],bosses=[],unknownHistory=[];
     for(const [id,c] of existing){
       const next=incoming.get(id);
       const label=typeof c.name==='string'&&c.name?c.name:id;
@@ -176,6 +188,11 @@ function reviewProgress(){
       const lost=talentLosses(c.talents,next.talents);
       if(lost===null)unknown.push(label);
       else if(lost)losses.push(label+'（'+lost+' 項）');
+      const stages=missingVictories(c.stagesCleared,next.stagesCleared);
+      const mvps=missingVictories(c.mvpsDefeated,next.mvpsDefeated);
+      if(stages===null||mvps===null)unknownHistory.push(label);
+      if(stages)clears.push(label+'（'+stages+' 關）');
+      if(mvps)bosses.push(label+'（'+mvps+' 種）');
       if(c.job!==next.job||c.promotion!==next.promotion)changed.push(label);
     }
     if(missing.length)lines.push('還原後將移除：'+missing.join('、')+'。');
@@ -184,6 +201,9 @@ function reviewProgress(){
     if(specs.length)lines.push('專精不同：'+specs.join('、')+'。');
     if(losses.length)lines.push('天賦降低或移除：'+losses.join('、')+'。');
     if(unknown.length)lines.push('無法完整比對天賦：'+unknown.join('、')+'。請先匯出目前存檔。');
+    if(clears.length)lines.push('缺少通關紀錄：'+clears.join('、')+'。');
+    if(bosses.length)lines.push('缺少 MVP 擊敗紀錄：'+bosses.join('、')+'。');
+    if(unknownHistory.length)lines.push('無法完整比對通關或 MVP 紀錄：'+unknownHistory.join('、')+'。請先匯出目前存檔。');
     if(changed.length)lines.push('職業或轉職狀態不同：'+changed.join('、')+'。');
   }
   lines.push('還原會取代整份存檔，不會合併角色或道具。');

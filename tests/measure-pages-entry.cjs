@@ -53,7 +53,7 @@ async function main(){
       if(backup){
         assert.ok(moduleResponse.fromServiceWorker());
         const manager=await moduleResponse.text();
-        for(const label of ['專精不同','天賦降低或移除','精煉等級降低','插卡','寶石','附加屬性'])assert.ok(manager.includes(label),label);
+        for(const label of ['缺少通關紀錄','缺少 MVP 擊敗紀錄','專精不同','天賦降低或移除','精煉等級降低','插卡','寶石','附加屬性'])assert.ok(manager.includes(label),label);
         await page.waitForSelector('#progress-review',{state:'attached'});
       }
       if(backup||mode==='offline')assert.equal(bytes,0);

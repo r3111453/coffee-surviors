@@ -264,6 +264,7 @@ async function backupManagerTest(browser,origin){
     const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
     const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'},
+      stagesCleared:['prontera','prt_castle'],mvpsDefeated:['drake','high_orc'],
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
     const gear=[{uid:'blade',itemId:1101,refine:7,
@@ -332,6 +333,21 @@ async function backupManagerTest(browser,origin){
     }
     assert.deepEqual((await readDownload('#export-current')).doc,original);
     checked('rank upgrades, reordered keys and legacy empty trees compare cleanly, unknown shapes warn without writes');
+    const swapped=await compareBuild({stagesCleared:['prontera','sunken_story'],mvpsDefeated:['drake','drake']});
+    assert.ok(swapped.includes('缺少通關紀錄：<b>甲</b>（1 關）。'));
+    assert.ok(swapped.includes('缺少 MVP 擊敗紀錄：<b>甲</b>（1 種）。'));
+    assert.equal(await review.locator('b').count(),0);
+    const empty=await compareBuild({stagesCleared:undefined,mvpsDefeated:[]});
+    assert.match(empty,/缺少通關紀錄：.*（2 關）/);
+    assert.match(empty,/缺少 MVP 擊敗紀錄：.*（2 種）/);
+    checked('per-character clears and MVP losses detected across same-size replacements, duplicates and absent lists');
+    assert.doesNotMatch(await compareBuild({stagesCleared:['prt_castle','prontera','new'],
+      mvpsDefeated:['high_orc','drake']}),/通關|MVP/);
+    for(const stagesCleared of [null,{},['prontera',1]]){
+      assert.match(await compareBuild({stagesCleared}),/無法完整比對通關/);
+    }
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('new clears and reordered victories compare cleanly, unknown histories warn without writes');
     const candidate={'characters.v1':JSON.stringify([
       {...roster[1],id:'other'},{...roster[0],job:'future',equipped:{weapon:'spare'},level:76,jobLevel:12,skills:{opaque:5}}
     ]),'future.v4':'{ "opaque": 1 }'};
