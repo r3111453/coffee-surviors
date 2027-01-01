@@ -30,8 +30,13 @@ exports.prepare=async(page,root,stage)=>{
   // end handler mutates the character, independently of the proposed document.
   const anchor='o=await WR()(JC()+e,';
   assert.equal(source.split(anchor).length,2);
-  // Software WebGL can spend several seconds per frame. Keep the original
-  // actors and UI, but omit the 3D draw pass during this settlement test.
+  // Software WebGL can spend several seconds per frame. Keep the fast
+  // settlement check by default, with a separate terrain regression mode.
+  const render=process.argv.includes('--story-render');
+  const geometryErrors=[];
+  if(render)page.on('console',message=>{
+    if(/BufferGeometry.*NaN/.test(message.text()))geometryErrors.push(message.text().slice(0,160));
+  });
   // Flush pending character-selection edits before freezing the test snapshot.
   // The regular autosave can otherwise advance the UI revision after opening.
   const transport=`
@@ -40,7 +45,10 @@ exports.prepare=async(page,root,stage)=>{
     o=e==="run"?Response.json(await window.openStoryTest(t,Jc(),Kt(se.id).rev)):
       e==="save"&&t?.run?Response.json(await window.captureSave(t)):
       await WR()(JC()+e,`;
-  const code=source.replaceAll('this.world3d.render(this.entityLayer)','this.story||this.world3d.render(this.entityLayer)').replace(anchor,transport)+`
+  const draw='this.world3d.render(this.entityLayer)';
+  assert.ok(source.includes(draw));
+  const renderer=render?source:source.replaceAll(draw,'this.story||'+draw);
+  const code=renderer.replace(anchor,transport)+`
     window.captureSave=body=>new Promise(resolve=>{
       window.finalBody=JSON.parse(JSON.stringify(body));
       window.acknowledge=resolve;
@@ -156,6 +164,7 @@ exports.prepare=async(page,root,stage)=>{
     assert.equal(c.job,fixture.job,'chosen job');
     assert.equal(c.record.wins,1);
     assert.ok(c.stagesCleared.includes(stage));
+    if(render)assert.deepEqual(geometryErrors,[],'invalid story geometry');
     console.log('PASS: '+stage+' original ending, worker/Node parity, interrupted save, IndexedDB retry and relogin, four altered reports and replay rejected');
   }};
 };

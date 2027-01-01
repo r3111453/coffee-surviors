@@ -4,10 +4,12 @@ No new artwork, music, or gameplay is generated; no external asset source is
 consulted. The original online index is never copied to the output.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -44,6 +46,27 @@ def copy_checked(source, target, root):
             target.write_text(html, encoding="utf-8")
     else:
         raise SystemExit("Missing staged source: " + str(source))
+
+
+# Each wall quad contains four XYZ vertices and four UV pairs. Only the
+# audited originals below have corrupt records. Never apply old offsets
+# to a replacement map or edit the checkout, walk grid or altitude data.
+WALL_QUAD = struct.Struct("<20f")
+WALL_REPAIRS = {
+    "sunken": ("437a50abef4ccd16ac157addeb0c2c8d9ddc0ca693c6de76e9e074caaee919bd", 2788, 3467),
+    "prt_throne": ("b1c1244a83306d1ca6f9e598048b05db26fe6835cd7f28e5fd6a70f395de552a", 177, 178),
+}
+
+
+def repair_staged_walls(output):
+    for name, (digest, start, stop) in WALL_REPAIRS.items():
+        path = output / "assets" / "maps" / name / "walls.bin"
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == digest:
+            path.write_bytes(data[:start * WALL_QUAD.size] + data[stop * WALL_QUAD.size:])
+            print(f"Excluded {stop - start} invalid wall quads from staged {name}")
 
 
 def protect_legacy_hair(output):
@@ -115,6 +138,7 @@ def stage(client, output, root_helper):
             copy_checked(client / name, output / name, client)
         platform = Path(__file__).resolve().parent
         copy_checked(platform / "robots.txt", output / "robots.txt", platform)
+        repair_staged_walls(output)
         unify_offline_module(output)
         subprocess.run([sys.executable, str(root_helper), str(output)], check=True)
     except BaseException:

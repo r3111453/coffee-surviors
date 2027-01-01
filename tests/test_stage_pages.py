@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+from unittest.mock import patch
 import json
 import runpy
 from pathlib import Path
@@ -32,6 +34,30 @@ class StageTest(unittest.TestCase):
 
     def run_stage(self):
         stage.stage(self.client, self.output, ROOT / "browser-platform/prepare-pages-root.py")
+
+    def test_wall_repair_is_specific_to_staged_source_bytes(self):
+        maps = self.client / "assets/maps"
+        quad = stage.WALL_QUAD
+        left = quad.pack(*range(20))
+        right = quad.pack(*reversed(range(20)))
+        broken = quad.pack(*([float("nan")] * 20))
+        source = left + broken + broken + right
+        digest = hashlib.sha256(source).hexdigest()
+        for name in ("ship", "other", "replaced"):
+            folder = maps / name
+            folder.mkdir(parents=True)
+            (folder / "walls.bin").write_bytes(source if name != "replaced" else right * 4)
+            (folder / "walk.bin").write_bytes(source)
+        repairs = {"ship": (digest, 1, 3), "replaced": (digest, 1, 3)}
+        with patch.object(stage, "WALL_REPAIRS", repairs):
+            self.run_stage()
+            stage.repair_staged_walls(self.output)
+        staged = self.output / "assets/maps"
+        self.assertEqual((staged / "ship/walls.bin").read_bytes(), left + right)
+        self.assertEqual((staged / "replaced/walls.bin").read_bytes(), right * 4)
+        self.assertEqual((staged / "other/walls.bin").read_bytes(), source)
+        self.assertEqual((staged / "ship/walk.bin").read_bytes(), source)
+        self.assertEqual((maps / "ship/walls.bin").read_bytes(), source)
 
     def test_stage_preserves_original_and_adds_noindex(self):
         self.run_stage()
