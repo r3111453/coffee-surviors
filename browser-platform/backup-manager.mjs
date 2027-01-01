@@ -211,6 +211,24 @@ function reviewPets(lines){
   if(lower)lines.push('親密度降低：'+lower+' 隻。');
   if(accessories)lines.push('失去寵物飾品：'+accessories+' 隻。');
 }
+// Experience is relative to the current level. Job XP also restarts
+// on promotion. Do not infer a zero from a missing or opaque field.
+function reviewGrowth(c,next,label,{lower,xp,uncertain}){
+  let unknown=false;
+  for(const [level,points,title] of [['level','exp','角色'],['jobLevel','jobExp','職業']]){
+    if(c[level]===undefined&&c[points]===undefined)continue;
+    if(![c[level],next[level]].every(n=>Number.isSafeInteger(n)&&n>=1)){
+      unknown=true;
+      continue;
+    }
+    if(next[level]<c[level])lower.push(label+'（'+title+'等級 '+c[level]+' → '+next[level]+'）');
+    if(next[level]!==c[level]||c[points]===undefined)continue;
+    if(points==='jobExp'&&(c.job!==next.job||c.promotion!==next.promotion))continue;
+    if(![c[points],next[points]].every(n=>Number.isSafeInteger(n)&&n>=0))unknown=true;
+    else if(next[points]<c[points])xp.push(label+'（'+title+'經驗值 '+c[points]+' → '+next[points]+'）');
+  }
+  if(unknown)uncertain.push(label);
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
@@ -223,17 +241,15 @@ function reviewProgress(){
   catch{lines.push('目前角色清單無法讀取，請先匯出存檔再還原。');}
   if(existing){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
-    const missing=[],lower=[],changed=[],gear=[];
+    const missing=[],changed=[],gear=[];
+    const growth={lower:[],xp:[],uncertain:[]};
     const specs=[],losses=[],unknown=[];
     const clears=[],bosses=[],unknownHistory=[];
     for(const [id,c] of existing){
       const next=incoming.get(id);
       const label=typeof c.name==='string'&&c.name?c.name:id;
       if(!next){missing.push(label);continue;}
-      for(const [field,title] of [['level','角色等級'],['jobLevel','職業等級']]){
-        if(Number.isSafeInteger(c[field])&&Number.isSafeInteger(next[field])&&next[field]<c[field])
-          lower.push(label+'（'+title+' '+c[field]+' → '+next[field]+'）');
-      }
+      reviewGrowth(c,next,label,growth);
       const slots=new Set([...Object.keys(c.equipped??{}),...Object.keys(next.equipped??{})]);
       for(const slot of slots){
         if((c.equipped?.[slot]??null)!==(next.equipped?.[slot]??null)){
@@ -252,7 +268,9 @@ function reviewProgress(){
       if(c.job!==next.job||c.promotion!==next.promotion)changed.push(label);
     }
     if(missing.length)lines.push('還原後將移除：'+missing.join('、')+'。');
-    if(lower.length)lines.push('等級降低：'+lower.join('、')+'。');
+    if(growth.lower.length)lines.push('等級降低：'+growth.lower.join('、')+'。');
+    if(growth.xp.length)lines.push('同級經驗值降低：'+growth.xp.join('、')+'。');
+    if(growth.uncertain.length)lines.push('無法完整比對等級或經驗值：'+growth.uncertain.join('、')+'。請先匯出目前存檔。');
     if(gear.length)lines.push('穿戴配置不同：'+gear.join('、')+'。');
     if(specs.length)lines.push('專精不同：'+specs.join('、')+'。');
     if(losses.length)lines.push('天賦降低或移除：'+losses.join('、')+'。');

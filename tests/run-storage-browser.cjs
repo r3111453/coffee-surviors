@@ -263,7 +263,7 @@ async function backupManagerTest(browser,origin){
     const review=page.locator('#progress-review');
     const selectDoc=doc=>fileInput.setInputFiles({name:'local.json',mimeType:'application/json',
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
-    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,jobLevel:42,equipped:{weapon:'blade'},
+    const roster=[{id:'a',name:'<b>甲</b>',job:'knight',level:90,exp:1234,jobLevel:42,jobExp:567,equipped:{weapon:'blade'},
       stagesCleared:['prontera','prt_castle'],mvpsDefeated:['drake','high_orc'],
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
@@ -352,6 +352,22 @@ async function backupManagerTest(browser,origin){
       assert.ok(await page.locator('#restore').isDisabled());
       return review.textContent();
     };
+    await page.locator('#confirm').check();
+    const rollback=await compareBuild({exp:1233,jobExp:0});
+    assert.ok(rollback.includes('角色經驗值 1234 → 1233'),rollback);
+    assert.ok(rollback.includes('職業經驗值 567 → 0'),rollback);
+    assert.doesNotMatch(rollback,/等級降低/);
+    assert.equal(await review.locator('b').count(),0);
+    assert.doesNotMatch(await compareBuild({level:91,exp:0,jobLevel:43,jobExp:1}),/經驗值/);
+    assert.doesNotMatch(await compareBuild({exp:1235,job:'other',jobExp:0}),/經驗值/);
+    assert.match(await compareBuild({job:'other',exp:0}),/角色經驗值 1234 → 0/);
+    assert.doesNotMatch(await compareBuild({level:89,exp:0,jobLevel:41,jobExp:0}),/經驗值/);
+    assert.doesNotMatch(await compareBuild({}),/經驗值|無法完整比對等級/);
+    for(const changes of [{exp:undefined},{jobExp:null},{exp:-1},{jobExp:0.1},{level:'90'},{jobLevel:undefined}]){
+      assert.match(await compareBuild(changes),/無法完整比對等級或經驗值：<b>甲<\/b>。/);
+    }
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    checked('same-level XP rollback warns independently of level ups, job changes and missing fields without writing');
     await page.locator('#confirm').check();
     const moved=await compareBuild({spec:1,talents:{'swordsman.0.sword_mastery':2,'knight.1.s1':2}});
     assert.ok(moved.includes('專精不同：<b>甲</b>。'));
