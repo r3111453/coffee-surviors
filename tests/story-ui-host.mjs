@@ -12,7 +12,10 @@ const attacker=process.argv.includes('--attacker');
 if(attacker||process.argv.includes('--defender')){
   const [c]=JSON.parse(readFileSync(0,'utf8'));
   assert.ok(['swordsman','acolyte','thief','merchant'].includes(c.job));
-  Object.assign(c.stats,attacker?{str:90,vit:20}:{vit:80,str:58});
+  const holy=process.argv.includes('--holy-defence');
+  if(holy)assert.ok(!attacker&&c.job==='acolyte');
+  const branch=holy?1:2;
+  Object.assign(c.stats,holy?{vit:80,int:58}:attacker?{str:90,vit:20}:{vit:80,str:58});
   assert.ok(rules.cr(c.level,c.stats)>=0);
   if(attacker){
     assert.deepEqual(c.talents,{});
@@ -20,10 +23,10 @@ if(attacker||process.argv.includes('--defender')){
     process.exit(0);
   }
   const priority=n=>['swordsman.2.provoke_area','swordsman.2.taunt'].includes(n.id)?100:n.row;
-  const defence=Object.values(rules.d).filter(n=>n.job===c.job&&n.branch===2)
+  const defence=Object.values(rules.d).filter(n=>n.job===c.job&&n.branch===branch)
     .sort((a,b)=>priority(a)-priority(b));
   for(const n of defence){
-    while(rules.w(n,c.job,c.jobLevel,c.talents,2)){
+    while(rules.w(n,c.job,c.jobLevel,c.talents,branch)){
       c.talents[n.id]=(c.talents[n.id]??0)+1;
     }
   }

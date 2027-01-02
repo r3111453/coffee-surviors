@@ -211,8 +211,10 @@ exports.prepare=async(page,root,stage)=>{
   if(fullSiege)assert.ok(!loss&&!process.argv.includes('--story-defence'));
   const draft=fullSiege||loss||process.argv.includes('--story-defence');
   if(draft)assert.ok(stage==='prt_castle'&&!active,'Use --story-defence with castle alone');
+  const holy=process.argv.includes('--holy-defence');
+  if(holy)assert.ok(defender,'Holy defence requires --story-siege');
   if(fullSiege){
-    fixture.before['characters.v1']=execFileSync(process.execPath,[path.join(__dirname,'story-ui-host.mjs'),mobileLoss?'--attacker':'--defender'],{
+    fixture.before['characters.v1']=execFileSync(process.execPath,[path.join(__dirname,'story-ui-host.mjs'),mobileLoss?'--attacker':'--defender',...(holy?['--holy-defence']:[])],{
       input:fixture.before['characters.v1'],encoding:'utf8',timeout:30000
     });
   }

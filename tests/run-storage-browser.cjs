@@ -265,7 +265,8 @@ async function backupManagerTest(browser,origin){
       buffer:Buffer.from(JSON.stringify({...exported,doc}))});
     const stats={str:60,agi:15,vit:35,int:2,dex:21,luk:4,extension:{keep:1}};
     const look={gender:'f',hair:0,hairColor:3,cloth:0,future:{keep:true}};
-    const roster=[{id:'a',look,name:'<b>甲</b>',stats,job:'knight',level:90,exp:1234,jobLevel:42,jobExp:567,equipped:{weapon:'blade'},
+    const record={runs:20,wins:7,totalKills:700,bestLevel:23,bestKills:100,bestTime:145,totalTime:1250,future:{keep:7}};
+    const roster=[{id:'a',look,record,name:'<b>甲</b>',stats,job:'knight',level:90,exp:1234,jobLevel:42,jobExp:567,equipped:{weapon:'blade'},
       stagesCleared:['prontera','prt_castle'],mvpsDefeated:['drake','high_orc'],
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
@@ -386,6 +387,23 @@ async function backupManagerTest(browser,origin){
     };
     await page.locator('#confirm').check();
     const previousBeforeStats=await readDownload('#export-previous');
+    const lostRecord=await compareBuild({record:{runs:19,wins:6,totalKills:650,bestLevel:21,
+      bestKills:99,bestTime:144,totalTime:1200}});
+    for(const phrase of ['角色戰績降低：<b>甲</b>（出戰次數 20 → 19','勝場 7 → 6','總擊殺數 700 → 650',
+      '單場最高等級 23 → 21','單場最高擊殺數 100 → 99','最長生存秒數 145 → 144','累計戰鬥秒數 1250 → 1200'])
+      assert.ok(lostRecord.includes(phrase),phrase);
+    assert.doesNotMatch(lostRecord,/帳號成就|無法完整比對角色戰績/);
+    assert.equal(await review.locator('b').count(),0);
+    assert.doesNotMatch(await compareBuild({record:{...record,runs:21,future:null}}),/角色戰績/);
+    for(const invalid of [undefined,null,[],{...record,bestTime:undefined},{...record,wins:-1},{...record,runs:'20'}])
+      assert.ok((await compareBuild({record:invalid})).includes('無法完整比對角色戰績：<b>甲</b>。'));
+    const mixed=await compareBuild({record:{...record,runs:21,wins:5,totalTime:null}});
+    assert.match(mixed,/勝場 7 → 5/);
+    assert.match(mixed,/無法完整比對角色戰績/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual(await readDownload('#export-previous'),previousBeforeStats);
+    checked('individual records compared by ID with unchanged account totals and no snapshot writes');
+    await page.locator('#confirm').check();
     const restyled=await compareBuild({look:{gender:'m',hair:1,hairColor:0,cloth:4}});
     assert.ok(restyled.includes('角色外觀不同：<b>甲</b>（性別、髮型、髮色、服裝染色）。'));
     assert.doesNotMatch(restyled,/無法完整比對角色外觀/);

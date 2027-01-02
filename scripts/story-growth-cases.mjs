@@ -17,6 +17,10 @@ export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules})
         return n.job===c.job&&n.points===0&&!n.requires.length;
       });
       assert.ok(talent,c.job);
+      // A short run must never erase older personal bests on promotion,
+      // defeat or reaching the level cap.
+      Object.assign(c.record,{runs:8,wins:2,totalKills:177,bestKills:82,
+        bestLevel:18,bestTime:110,totalTime:490});
       c.talents={[talent]:1};
       c.level=mode==='cap'?rules.ci-1:69;
       c.exp=rules.ck(c.level)-2;
@@ -32,6 +36,7 @@ export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules})
       const settle=proposal=>journal.settle({profile,id,next:proposal,now:10000});
       const saved=settle(next).next.doc;
       const [after]=JSON.parse(saved['characters.v1']);
+      assert.deepEqual(after.record,{...c.record,runs:9,wins:win?3:2,totalKills:178,totalTime:500});
       assert.equal(after.level,c.level+1);
       assert.equal(after.exp,mode==='cap'?0:3);
       assert.equal(after.job,win?job:c.job);
@@ -45,6 +50,15 @@ export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules})
       tested++;
       const edits=[{exp:-1},{exp:0.5},{exp:'3'},{exp:null},{level:rules.ci+1},
         {exp:mode==='cap'?1:rules.ck(after.level)},{talents:{}}];
+      for(const key of ['bestTime','bestKills','bestLevel','totalTime','totalKills','runs','wins']){
+        const record={...after.record,[key]:0};
+        const bad={...next,'characters.v1':JSON.stringify([{...JSON.parse(next['characters.v1'])[0],record}])};
+        // Native settlement rejects negative deltas and invalid win counters
+        // before the journal checks the remaining personal bests.
+        const native=['totalTime','totalKills'].includes(key)||(win&&['runs','wins'].includes(key));
+        assert.throws(()=>settle(bad),{message:native?'bad':'invalidStoryRun'},char+' '+key);
+        rejected++;
+      }
       if(!promotion)edits.push({jobExp:-1},{jobExp:0.5},{jobExp:null},{jobExp:'3'},
         {jobLevel:51},{jobExp:mode==='cap'?1:rules.cn(after.jobLevel)});
       for(const edit of edits){
@@ -54,7 +68,7 @@ export function checkStoryGrowth({fixtures,nativeTransaction,finish,jobs,rules})
       }
     }
   }
-  console.log('PASS: '+tested+' native story growth projections, '+rejected+' rejected XP, level or talent edits');
+  console.log('PASS: '+tested+' native story growth projections, '+rejected+' rejected record, XP, level or talent edits');
 }
 
 // Allocate via the original legality check. Cover each first-job branch

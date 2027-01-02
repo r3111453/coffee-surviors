@@ -252,6 +252,28 @@ function reviewPets(lines){
   if(lower)lines.push('親密度降低：'+lower+' 隻。');
   if(accessories)lines.push('失去寵物飾品：'+accessories+' 隻。');
 }
+// Native settlement tracks these per character even when account totals
+// are unchanged. Both time fields are whole seconds, higher is better.
+function reviewRecord(before,after,label,{drops,uncertain}){
+  if(before===undefined)return;
+  const valid=v=>v&&typeof v==='object'&&!Array.isArray(v);
+  if(!valid(before)||!valid(after)){
+    uncertain.push(label);
+    return;
+  }
+  const changes=[];
+  let incomplete=false;
+  for(const [key,title] of [['runs','出戰次數'],['wins','勝場'],['totalKills','總擊殺數'],
+    ['bestLevel','單場最高等級'],['bestKills','單場最高擊殺數'],
+    ['bestTime','最長生存秒數'],['totalTime','累計戰鬥秒數']]){
+    if(!Object.hasOwn(before,key))continue;
+    const a=before[key],b=after[key];
+    if(!Number.isSafeInteger(a)||a<0||!Number.isSafeInteger(b)||b<0)incomplete=true;
+    else if(a>b)changes.push(title+' '+a+' → '+b);
+  }
+  if(changes.length)drops.push(label+'（'+changes.join('、')+'）');
+  if(incomplete)uncertain.push(label);
+}
 // Experience is relative to the current level. Job XP also restarts
 // on promotion. Do not infer a zero from a missing or opaque field.
 function reviewGrowth(c,next,label,{lower,xp,uncertain}){
@@ -317,6 +339,7 @@ function reviewProgress(){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
     const missing=[],changed=[],gear=[];
     const looks={changed:[],uncertain:[]};
+    const records={drops:[],uncertain:[]};
     const stats={drops:[],uncertain:[]};
     const growth={lower:[],xp:[],uncertain:[]};
     const specs=[],losses=[],unknown=[];
@@ -325,6 +348,7 @@ function reviewProgress(){
       const next=incoming.get(id);
       const label=typeof c.name==='string'&&c.name?c.name:id;
       if(!next){missing.push(label);continue;}
+      reviewRecord(c.record,next.record,label,records);
       reviewGrowth(c,next,label,growth);
       reviewStats(c,next,label,stats);
       reviewLook(c.look,next.look,label,looks);
@@ -349,6 +373,8 @@ function reviewProgress(){
     if(growth.lower.length)lines.push('等級降低：'+growth.lower.join('、')+'。');
     if(growth.xp.length)lines.push('同級經驗值降低：'+growth.xp.join('、')+'。');
     if(growth.uncertain.length)lines.push('無法完整比對等級或經驗值：'+growth.uncertain.join('、')+'。請先匯出目前存檔。');
+    if(records.drops.length)lines.push('角色戰績降低：'+records.drops.join('、')+'。');
+    if(records.uncertain.length)lines.push('無法完整比對角色戰績：'+records.uncertain.join('、')+'。請先匯出目前存檔。');
     if(stats.drops.length)lines.push('基本素質降低：'+stats.drops.join('、')+'。');
     if(stats.uncertain.length)lines.push('無法完整比對基本素質：'+stats.uncertain.join('、')+'。請先匯出目前存檔。');
     if(looks.changed.length)lines.push('角色外觀不同：'+looks.changed.join('、')+'。');
