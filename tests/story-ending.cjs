@@ -62,8 +62,11 @@ async function siege(page){
       const s=await page.evaluate(()=>{
         const g=storyTest.game(),p=g.player;
         return {state:g.state,phase:g.story.phase,t:g.time,kills:g.kills,dead:!!p.dead,
+          hp:g.hp,maxHp:g.stats.maxHp,hits:g.siegeHits??0,damage:g.siegeDamage??0,
           x:p.x/storyTest.cell-.5,y:p.y/storyTest.cell-.5,left:g.pendingLevelUps,level:g.level};
       });
+      assert.ok(Number.isFinite(s.hp)&&s.maxHp>0&&Number.isFinite(s.damage)&&s.damage>=0);
+      if(s.dead||s.phase==='highorc')console.log('ENTRY: defence outcome',JSON.stringify(s));
       if(s.t>=logAt){console.log('ENTRY: siege',JSON.stringify(s));logAt+=5}
       start??=s;
       if(s.dead){
@@ -92,10 +95,20 @@ async function siege(page){
           });
           assert.ok(skills.length>0);
           console.log('ENTRY: accepted hand size',await pickCard(page,10000));
-          await page.waitForFunction(id=>{
-            const g=storyTest.game();
-            return !g.skillDeityPending&&g.pendingLevelUps===0&&g.runItems.skillDeity()?.item===id;
-          },skills[0],{timeout:5000});
+          try{
+            await page.waitForFunction(id=>{
+              const g=storyTest.game();
+              return !g.skillDeityPending&&g.pendingLevelUps===0&&g.runItems.skillDeity()?.item===id;
+            },skills[0],{timeout:5000});
+          }catch(error){
+            const actual=await page.evaluate(()=>{
+              const g=storyTest.game();
+              return {state:g.state,pending:g.skillDeityPending,left:g.pendingLevelUps,
+                level:g.level,selected:g.runItems.skillDeity()?.item??null};
+            });
+            console.error('ENTRY: deity check failed',{expected:skills[0],actual});
+            throw error;
+          }
           console.log('ENTRY: verified skill deity',skills[0],s.level);
         }else{
           assert.ok(s.left>0);
@@ -177,6 +190,9 @@ exports.prepare=async(page,root,stage)=>{
   const icon=dancer?'job_dancer':entry.icon;
   const sockets=process.argv.includes('--story-sockets');
   const staff=process.argv.includes('--story-staff');
+  const armor=process.argv.includes('--story-armor');
+  if(armor)assert.ok(staff,'Use --story-armor with --story-staff');
+  const coat=require('./story-coat.cjs')(fixture.char);
   if(staff)assert.ok(!sockets&&process.argv.includes('--holy-defence')&&['priest','monk'].includes(job));
   const swap=staff||sockets||process.argv.includes('--story-equip');
   const weapon='castle-spare';
@@ -197,6 +213,11 @@ exports.prepare=async(page,root,stage)=>{
     if(sockets)Object.assign(spare,{itemId:1104,tier:3,quality:2,ilvl:70,
       cards:[4019,4017],jewels:['g.str.2'],affixes:[{stat:'dex',value:2}]});
     if(staff){
+      if(armor){
+        assert.equal(account.inventory.find(x=>x.uid===c.equipped.armor).itemId,2301);
+        account.inventory.push(coat);
+        c.equipped.armor=coat.uid;
+      }
       c.equipped.weapon=weapon;
       fixture.before['characters.v1']=JSON.stringify([c]);
     }
@@ -205,7 +226,7 @@ exports.prepare=async(page,root,stage)=>{
   }
   const journal=await require('./story-durable.cjs')(page,host);
   let id;
-  await page.exposeFunction('openStoryTest',async(request,doc,rev)=>{
+  async function openStory(request,doc,rev){
     assert.equal(request.char,fixture.char);
     assert.equal(request.stage,stage);
     assert.equal(id,undefined);
@@ -213,11 +234,22 @@ exports.prepare=async(page,root,stage)=>{
     if(swap){
       assert.equal(JSON.parse(doc['characters.v1'])[0].equipped.weapon,weapon);
       assert.deepEqual(JSON.parse(doc['account.v1']).inventory.filter(x=>x.uid===weapon),[spare]);
+      if(armor){
+        assert.equal(JSON.parse(doc['characters.v1'])[0].equipped.armor,coat.uid);
+        assert.deepEqual(JSON.parse(doc['account.v1']).inventory.filter(x=>x.uid===coat.uid),[coat]);
+      }
       opening=structuredClone(doc);
     }
     const reply=await journal.open(request,doc,rev);
     id=reply.run;
     return reply;
+  }
+  // The UI handles run errors internally. Surface a fixture mismatch
+  // instead of reporting only the subsequent engine timeout.
+  let openingError;
+  await page.exposeFunction('openStoryTest',async(...args)=>{
+    try{return await openStory(...args)}
+    catch(error){openingError=error;throw error}
   });
   await page.exposeFunction('recordStoryReport',report=>journal.capture(report));
   const file='main-B5fPZH1M.js';
@@ -261,7 +293,13 @@ exports.prepare=async(page,root,stage)=>{
   const draw='this.world3d.render(this.entityLayer)';
   assert.ok(source.includes(draw));
   const renderer=render?source:source.replaceAll(draw,'this.story||'+draw);
-  const code=renderer.replace(anchor,transport)+`
+  // Observe damage after mitigation and shield absorption, before healing
+  // or revival. Only instrument the test page, leaving the native hit intact.
+  const hit='this.hp-=l,';
+  if(fullSiege)assert.equal(renderer.split(hit).length,2);
+  const observed=fullSiege?renderer.replace(hit,
+    'this.siegeHits=(this.siegeHits??0)+1,this.siegeDamage=(this.siegeDamage??0)+l,'+hit):renderer;
+  const code=observed.replace(anchor,transport)+`
     window.captureSave=body=>new Promise(resolve=>{
       window.finalBody=JSON.parse(JSON.stringify(body));
       window.acknowledge=resolve;
@@ -310,7 +348,9 @@ exports.prepare=async(page,root,stage)=>{
       console.log('ENTRY: equipped refined spare through town and verified IndexedDB');
     }
     await page.evaluate(stage=>{void storyTest.start(stage)},stage);
-    await page.waitForFunction(()=>!!storyTest.game()?.story,null,{timeout:60000,polling:100});
+    try{
+      await page.waitForFunction(()=>!!storyTest.game()?.story,null,{timeout:60000,polling:100});
+    }catch(error){throw openingError??error}
     console.log('ENTRY: story engine started');
     await page.waitForFunction(()=>{
       const s=storyTest.game().story;

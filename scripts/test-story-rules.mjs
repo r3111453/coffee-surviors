@@ -1,3 +1,4 @@
+import {checkCastleArmor} from './story-armor-cases.mjs';
 import {checkStoryReports} from './story-report-cases.mjs';
 import {checkStoryExtensions} from './story-extension-cases.mjs';
 import {checkStoryWeapons,checkLegacyShipLoad} from './story-weapon-cases.mjs';
@@ -53,6 +54,7 @@ for(const stage of ['sunken_story','prt_castle'])for(const job of stage==='prt_c
   fixtures.push({stage,job:job.id,gender,promotion,char:c.id,before});
 }
 assert.equal(fixtures.length,46);
+checkCastleArmor({fixtures,nativeTransaction,finish,rules,engine:p});
 const reports=checkStoryReports({fixtures,nativeTransaction,finish,rules,XP:p.XP});
 await checkStoryExtensions({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
 await checkLegacyShipLoad({fixtures,nativeTransaction,finish,jobs:[...rules.J,...rules.c],rules});
