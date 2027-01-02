@@ -112,8 +112,38 @@ async function siege(page){
           console.log('ENTRY: verified skill deity',skills[0],s.level);
         }else{
           assert.ok(s.left>0);
+          // Snapshot the native decrement synchronously. On a slow frame
+          // fresh XP may queue another level before Playwright polls again.
+          await page.evaluate(()=>{
+            const g=storyTest.game(),choose=g.choose;
+            storyTest.choice=null;
+            g.choose=function(...args){
+              g.choose=choose;
+              const before=this.pendingLevelUps,level=this.level;
+              const result=choose.apply(this,args);
+              storyTest.choice={before,level,after:this.pendingLevelUps};
+              return result;
+            };
+          });
           console.log('ENTRY: accepted hand size',await pickCard(page,10000,true));
-          await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
+          try{
+            await page.waitForFunction(()=>!!storyTest.choice,null,{timeout:5000});
+            const actual=await page.evaluate(()=>{
+              const g=storyTest.game();
+              return {choice:storyTest.choice,level:g.level,left:g.pendingLevelUps};
+            });
+            assert.deepEqual(actual.choice,{level:s.level,before:s.left,after:s.left-1});
+            const earned=actual.level-s.level;
+            assert.ok(Number.isSafeInteger(earned)&&earned>=0);
+            assert.equal(actual.left,s.left-1+earned);
+            if(earned)console.log('ENTRY: new levels after verified choice',actual);
+          }catch(error){
+            console.error('ENTRY: level check failed',await page.evaluate(()=>{
+              const g=storyTest.game();
+              return {choice:storyTest.choice,state:g.state,level:g.level,left:g.pendingLevelUps};
+            }));
+            throw error;
+          }
           levels++;
         }
         continue;

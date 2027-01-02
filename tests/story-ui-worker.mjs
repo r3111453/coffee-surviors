@@ -44,6 +44,12 @@ function damageProbe({doc,skill,effects}){
       if(frame%90===0){
         const enemy=game.spawnEnemy('poring',1,false,{x:game.player.x+40,y:game.player.y});
         enemy.hp=enemy.maxHp=1e8;
+        // Keep the close target. A poring walking inward from 40 units
+        // can stay inside the entire rank-one Call Spirits orbit.
+        if(skill==='call_spirits'){
+          const outer=game.spawnEnemy('poring',1,false,{x:game.player.x-72,y:game.player.y});
+          outer.hp=outer.maxHp=1e8;
+        }
       }
       game.tick(1/60);
       if(!Number.isFinite(game.hp)||game.player.dead)throw Error('invalid test encounter');
