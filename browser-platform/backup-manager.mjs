@@ -137,12 +137,18 @@ function reviewAccount(lines){
   }
   const details=[['cards','插卡'],['jewels','寶石'],['affixes','附加屬性']];
   const counts=new Map();
-  let missing=0,lower=0,unknown=false;
+  const ranks=[['refine','精煉等級降低'],['quality','裝備品質降低'],['tier','裝備階級降低'],['ilvl','物品等級降低']];
+  let missing=0,unknownRank=false,unknown=false;
   for(const [uid,item] of old){
     const other=next.get(uid);
     if(!other||other.itemId!==item.itemId){missing++;continue;}
-    if(Number.isSafeInteger(item.refine)&&Number.isSafeInteger(other.refine??0)&&
-            item.refine>(other.refine??0))lower++;
+    for(const [field,label] of ranks){
+      if(!Object.hasOwn(item,field))continue;
+      // Legacy gear may omit zero refinement. Don't infer any other rank.
+      const a=item[field],b=field==='refine'&&!Object.hasOwn(other,field)?0:other[field];
+      if(!Number.isSafeInteger(a)||a<0||!Number.isSafeInteger(b)||b<0)unknownRank=true;
+      else if(a>b)counts.set(label,(counts.get(label)??0)+1);
+    }
     for(const [field,label] of details){
       if(item[field]==null&&other[field]==null)continue;
       const a=gearDetailKey(item,field),b=gearDetailKey(other,field);
@@ -151,7 +157,10 @@ function reviewAccount(lines){
     }
   }
   if(missing)lines.push('備份缺少目前的 '+missing+' 件物品。');
-  if(lower)lines.push('精煉等級降低：'+lower+' 件。');
+  for(const [,label] of ranks){
+    if(counts.has(label))lines.push(label+'：'+counts.get(label)+' 件。');
+  }
+  if(unknownRank)lines.push('無法完整比對裝備成長，請先匯出目前存檔。');
   for(const [,label] of details){
     if(counts.has(label))lines.push(label+'不同：'+counts.get(label)+' 件。');
   }

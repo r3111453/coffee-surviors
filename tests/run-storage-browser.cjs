@@ -270,7 +270,7 @@ async function backupManagerTest(browser,origin){
       stagesCleared:['prontera','prt_castle'],mvpsDefeated:['drake','high_orc'],
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
-    const gear=[{uid:'blade',itemId:1101,refine:7,
+    const gear=[{uid:'blade',itemId:1101,refine:7,quality:2,tier:3,ilvl:70,
       cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
     const stacks={cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
     const pets={poring:{intimacy:850,acc:true,extension:{keep:9}},lunatic:{intimacy:250},drops:{intimacy:0}};
@@ -359,6 +359,23 @@ async function backupManagerTest(browser,origin){
     const reordered=await compareAccount({kafra:300,inventory:[gear[2],gear[1],{...gear[0],refine:8}]});
     assert.doesNotMatch(reordered,/精煉|卡普拉|缺少|無法比對/);
     const changedGear=blade=>compareAccount({kafra:250,inventory:[blade,gear[1],gear[2]]});
+    const rankLoss=await compareStacks({inventory:[gear[2],{...gear[1],quality:5,tier:3,ilvl:90},
+      {...gear[0],quality:0,tier:2,ilvl:69,refine:8}]});
+    for(const label of ['裝備品質','裝備階級','物品等級'])assert.ok(rankLoss.includes(label+'降低：1 件。'),rankLoss);
+    assert.doesNotMatch(rankLoss,/精煉|插卡|缺少|無法完整比對/);
+    assert.doesNotMatch(await changedGear({...gear[0],quality:3,ilvl:71}),/品質|階級|物品等級|精煉/);
+    for(const invalid of [{quality:undefined},{ilvl:null},{tier:'2'},{quality:-1},{tier:1.5},{refine:null}]){
+      const warning=await changedGear({...gear[0],...invalid});
+      assert.match(warning,/無法完整比對裝備成長/);
+      assert.doesNotMatch(warning,/降低/);
+    }
+    const partialGear=await changedGear({...gear[0],tier:undefined,quality:1,refine:0});
+    assert.match(partialGear,/無法完整比對裝備成長/);
+    assert.match(partialGear,/裝備品質降低：1 件/);
+    assert.match(partialGear,/精煉等級降低：1 件/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual(await readDownload('#export-previous'),priorHistoryBackup);
+    checked('gear progression compared per UID despite compensating gains, legacy and incomplete fields without writes');
     const socketChanges=await changedGear({...gear[0],cards:[4001],jewels:['g.dmg.1'],
       affixes:[gear[0].affixes[0],{stat:'skill',skill:'firebolt',value:.1}]});
     for(const label of ['插卡','寶石','附加屬性'])assert.ok(socketChanges.includes(label+'不同：1 件。'),label);

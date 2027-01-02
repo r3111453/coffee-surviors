@@ -11,15 +11,33 @@ function host(input){
 }
 // The client unlocks input after 380 + 120 ms per card. A fixed
 // 1100 ms can expire before a large skill deity hand is ready.
-async function firstCard(page,timeout){
+async function pickCard(page,timeout,level=false){
   const cards=page.locator('#picker:not(.hidden):not(.closing) #pk-cards .pk-card');
   await cards.first().waitFor({state:'attached',timeout});
   const count=await cards.count();
   assert.ok(count>0);
   await page.waitForTimeout(600+120*count);
-  await page.keyboard.press('1');
-  assert.ok(await page.locator('#picker.closing .pk-slot.chosen .pk-card[data-i="0"]').count(),
-    'First card input not accepted among '+count+' cards');
+  let index=0;
+  if(level&&process.argv.includes('--holy-defence')){
+    // Read the actual translated labels. Ignore the hidden sizing clone and
+    // leave the engine in charge of the hand, rolls and skill application.
+    const pick=await cards.evaluateAll(nodes=>{
+      const g=storyTest.game();
+      const live=nodes.filter(n=>typeof n.onclick==='function');
+      const names=live.map(n=>n.querySelector('.pk-name').textContent);
+      for(const id of ['signum_crucis','holy_light','heal','ruwach','decrease_agi','aqua_benedicta','blessing']){
+        const pos=names.indexOf(g.skillDef(id).name);
+        if(pos>=0)return {names,id,index:Number(live[pos].dataset.i)};
+      }
+      return {names,index:0};
+    });
+    index=pick.index;
+    assert.ok(Number.isInteger(index)&&index>=0&&index<pick.names.length&&index<9);
+    console.log('ENTRY: holy draft',pick);
+  }
+  await page.keyboard.press(String(index+1));
+  assert.ok(await page.locator(`#picker.closing .pk-slot.chosen .pk-card[data-i="${index}"]`).count(),
+    'Card '+index+' input not accepted among '+count+' cards');
   return count;
 }
 // Follow the clear central aisle in the throne room with normal movement
@@ -73,7 +91,7 @@ async function siege(page){
             return g.skillDeitySkills().map(id=>storyTest.deityBase(id));
           });
           assert.ok(skills.length>0);
-          console.log('ENTRY: accepted hand size',await firstCard(page,10000));
+          console.log('ENTRY: accepted hand size',await pickCard(page,10000));
           await page.waitForFunction(id=>{
             const g=storyTest.game();
             return !g.skillDeityPending&&g.pendingLevelUps===0&&g.runItems.skillDeity()?.item===id;
@@ -81,7 +99,7 @@ async function siege(page){
           console.log('ENTRY: verified skill deity',skills[0],s.level);
         }else{
           assert.ok(s.left>0);
-          console.log('ENTRY: accepted hand size',await firstCard(page,10000));
+          console.log('ENTRY: accepted hand size',await pickCard(page,10000,true));
           await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,s.left-1,{timeout:5000});
           levels++;
         }
@@ -118,7 +136,7 @@ async function castleOpening(page,loss,fullSiege){
   for(let left=10;left>0;left--){
     // Wait for the next animation to unlock. A key ignored during a
     // transition must never count as an accepted choice.
-    await firstCard(page,15000);
+    await pickCard(page,15000,true);
     await page.waitForFunction(n=>storyTest.game().pendingLevelUps===n,left-1,{timeout:12000});
     if(left===6)await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
   }
