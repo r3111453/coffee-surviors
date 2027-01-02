@@ -157,9 +157,8 @@ function reviewAccount(lines){
   }
   if(unknown)lines.push('無法完整比對插卡、寶石或附加屬性，請先匯出目前存檔。');
 }
-// Count decreases per node, including inherited talents. Reallocating
-// the same number of points can still remove a learned skill.
-function talentLosses(before={},after={}){
+// Same totals can hide a lost talent node or a lower count for one monster.
+function countDecreases(before={},after={}){
   for(const tree of [before,after]){
     if(!tree||typeof tree!=='object'||Array.isArray(tree)||
        Object.values(tree).some(rank=>!Number.isSafeInteger(rank)||rank<0))return null;
@@ -180,6 +179,48 @@ function missingVictories(before=[],after=[]){
   let missing=0;
   for(const id of new Set(before))if(!kept.has(id))missing++;
   return missing;
+}
+// Achievements include retired characters. Never reconstruct them from
+// today's roster or infer that an absent legacy history is empty.
+function reviewAchievements(lines){
+  const key='achievements.v1';
+  if(!Object.hasOwn(current.doc,key))return;
+  if(!Object.hasOwn(selected.doc,key)){
+    lines.push('注意：備份缺少帳號成就資料，可能遺失歷代角色的戰績。');
+    return;
+  }
+  const warning='無法完整比對帳號成就，請先匯出目前存檔。';
+  let before,after;
+  try{
+    before=JSON.parse(current.doc[key]);
+    after=JSON.parse(selected.doc[key]);
+  }catch{
+    lines.push(warning);
+    return;
+  }
+  if([before,after].some(v=>!v||typeof v!=='object'||Array.isArray(v))){
+    lines.push(warning);
+    return;
+  }
+  const drops=[];
+  let uncertain=false;
+  for(const [field,label] of [['runs','出戰次數'],['wins','勝場'],['totalKills','總擊殺數'],
+                             ['maxLevel','最高角色等級'],['maxJobLevel','最高職業等級']]){
+    if(!Object.hasOwn(before,field))continue;
+    const a=before[field],b=after[field];
+    if(!Number.isSafeInteger(a)||a<0||!Number.isSafeInteger(b)||b<0)uncertain=true;
+    else if(a>b)drops.push(label+' '+a+' → '+b);
+  }
+  if(drops.length)lines.push('帳號成就降低：'+drops.join('、')+'。');
+  for(const [field,label] of [['jobs','職業'],['promotions','轉職'],['stages','通關']]){
+    const lost=missingVictories(before[field],after[field]);
+    if(lost===null)uncertain=true;
+    else if(lost)lines.push('帳號成就缺少'+label+'紀錄：'+lost+' 項。');
+  }
+  const kills=countDecreases(before.kills,after.kills);
+  if(kills===null)uncertain=true;
+  else if(kills)lines.push('帳號成就中有 '+kills+' 種魔物的擊殺數降低或缺少紀錄。');
+  if(uncertain)lines.push(warning);
 }
 // Pets are shared across characters. A new pet cannot replace the
 // intimacy or accessory of another species, even at the same total count.
@@ -267,6 +308,7 @@ function reviewProgress(){
   const incoming=backupRoster(selected.doc);
   const lines=[];
   reviewAccount(lines);
+  reviewAchievements(lines);
   reviewPets(lines);
   let existing;
   try{existing=backupRoster(current.doc);}
@@ -293,7 +335,7 @@ function reviewProgress(){
         }
       }
       if((c.spec??null)!==(next.spec??null))specs.push(label);
-      const lost=talentLosses(c.talents,next.talents);
+      const lost=countDecreases(c.talents,next.talents);
       if(lost===null)unknown.push(label);
       else if(lost)losses.push(label+'（'+lost+' 項）');
       const stages=missingVictories(c.stagesCleared,next.stagesCleared);

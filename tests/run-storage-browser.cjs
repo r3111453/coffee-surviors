@@ -273,10 +273,40 @@ async function backupManagerTest(browser,origin){
       cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
     const stacks={cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
     const pets={poring:{intimacy:850,acc:true,extension:{keep:9}},lunatic:{intimacy:250},drops:{intimacy:0}};
-    const original={'pets.v1':JSON.stringify({pets}),'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250,...stacks})};
+    const history={runs:125,wins:50,totalKills:900,maxLevel:99,maxJobLevel:50,
+      stages:['prontera','prt_castle'],jobs:['mage','merchant'],promotions:['alchemist'],
+      kills:{poring:800,high_orc:100},future:{keep:true}};
+    const original={'achievements.v1':JSON.stringify(history),'pets.v1':JSON.stringify({pets}),
+      'characters.v1':JSON.stringify(roster),'account.v1':JSON.stringify({inventory:gear,kafra:250,...stacks})};
     await selectDoc(original);await waitStatus('尚未還原');
     await page.locator('#confirm').check();await page.locator('#restore').click();await waitStatus('還原成功');
     assert.equal(await review.textContent(),'');
+    const priorHistoryBackup=await readDownload('#export-previous');
+    const compareHistory=async next=>{
+      const {'achievements.v1':ignored,...rest}=original;
+      await selectDoc(next===undefined?rest:{...rest,'achievements.v1':JSON.stringify(next)});
+      await waitStatus('尚未還原');
+      await page.locator('#confirm:enabled').waitFor();
+      assert.ok(await page.locator('#restore').isDisabled());
+      return review.textContent();
+    };
+    const swappedHistory=await compareHistory({...history,jobs:['mage','archer'],promotions:['wizard'],
+      stages:['prontera','payon'],kills:{poring:801,high_orc:99}});
+    for(const label of ['職業','轉職','通關'])assert.ok(swappedHistory.includes('帳號成就缺少'+label+'紀錄：1 項'));
+    assert.match(swappedHistory,/1 種魔物的擊殺數降低/);
+    assert.doesNotMatch(swappedHistory,/總擊殺數/);
+    const reduced=await compareHistory({...history,runs:124,wins:0,totalKills:899,maxLevel:90,maxJobLevel:42});
+    for(const phrase of ['出戰次數 125 → 124','勝場 50 → 0','總擊殺數 900 → 899',
+      '最高角色等級 99 → 90','最高職業等級 50 → 42'])assert.ok(reduced.includes(phrase),phrase);
+    assert.match(await compareHistory(undefined),/備份缺少帳號成就資料/);
+    for(const invalid of [null,[],{...history,runs:undefined},{...history,wins:-1},
+      {...history,kills:{poring:'800'}},{...history,jobs:[null]}])
+      assert.match(await compareHistory(invalid),/無法完整比對帳號成就/);
+    assert.doesNotMatch(await compareHistory({...history,runs:126,jobs:['merchant','mage','archer'],
+      kills:{high_orc:100,poring:800}}),/帳號成就/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual(await readDownload('#export-previous'),priorHistoryBackup);
+    checked('account achievement totals, retired jobs, stages and per-monster losses previewed without writes');
     const comparePets=async next=>{
       const {'pets.v1':ignored,...rest}=original;
       await selectDoc(next===undefined?rest:{...rest,'pets.v1':JSON.stringify({pets:next})});
