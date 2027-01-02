@@ -41,6 +41,23 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
     const greed=skill==='greed';
     const damageTotal=()=>[...(game.dmgLog.get(skill)??[])].reduce((sum,[,value])=>sum+value,0);
     let effect=false,earnedCoins=false,pickup=false,stunned=false,healed=false;
+    const sanctuary=skill==='sanctuary',spirits=skill==='call_spirits';
+    const pulses=[];
+    let turningHits=0;
+    if(sanctuary){
+      // Rank one heals 1.5% per second in half-second pulses. Observe
+      // actual HP gained through healPlayer, not incidental passive regen.
+      game.hp=game.stats.maxHp/2;
+      const heal=game.healPlayer.bind(game);
+      game.healPlayer=amount=>{
+        const hp=game.hp;
+        const result=heal(amount);
+        const tick=game.stats.maxHp*.0075;
+        if(weapon.casts>0&&Math.abs(amount-tick)<1e-8&&Math.abs(game.hp-hp-tick)<1e-8)
+          pulses.push(game.time);
+        return result;
+      };
+    }
     if(skill==='potion_pitcher')game.hp=game.stats.maxHp*.1;
     for(let frame=0;frame<900;frame++){
       if(frame%90===0){
@@ -48,7 +65,8 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
         target.hp=target.maxHp=1e8;
       }
       const hp=game.hp,casts=weapon.casts,zeny=game.zeny;
-      const before=greed?damageTotal():0;
+      const before=greed||spirits?damageTotal():0;
+      const angle=weapon.angle;
       game.tick(1/60);
       if(!Number.isFinite(game.hp))throw Error('invalid HP '+skill);
       // Media-free worker exercises missing STR animations after relogin.
@@ -58,6 +76,9 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
         if(skill==='sandman')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='lokis_veil')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0&&e.blindUntil>game.time);
       }
+      // Count distinct damage frames while the three rank-one orbs turn.
+      if(spirits&&weapon.activeLeft>0&&weapon.orbs.length===3&&weapon.ringR>0&&
+        Number.isFinite(weapon.angle)&&weapon.angle!==angle&&damageTotal()>before)turningHits++;
       // Greed schedules its area pulse. Credit only zeny earned on
       // a damage frame, even when the cast was on an earlier tick.
       if(greed&&game.kills===0&&weapon.casts&&damageTotal()>before){
@@ -100,6 +121,9 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       effect=Number.isFinite(damage)&&damage>0;
     }
     if((skill==='steal_coin'||greed)&&!earnedCoins)throw Error('missing on-hit zeny '+skill);
+    if(sanctuary&&(pulses.length!==16||pulses.some((t,i)=>Math.abs(t-pulses[0]-i*.5)>.018)))
+      throw Error('unexpected Sanctuary healing pulses '+JSON.stringify(pulses));
+    if(spirits&&turningHits<2)throw Error('missing repeated Call Spirits hits '+turningHits);
     if(skill==='kaahi'&&!healed)throw Error('missing Kaahi on-hit recovery');
     if(skill==='estun'&&!stunned)throw Error('missing Estun stun after damage');
     if(skill==='greed'&&!pickup)throw Error('missing Greed pickup buff');
