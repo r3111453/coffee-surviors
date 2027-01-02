@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 const attacker=process.argv.includes('--attacker');
 if(attacker||process.argv.includes('--defender')){
   const [c]=JSON.parse(readFileSync(0,'utf8'));
-  assert.ok(['swordsman','acolyte','thief'].includes(c.job));
+  assert.ok(['swordsman','acolyte','thief','merchant'].includes(c.job));
   Object.assign(c.stats,attacker?{str:90,vit:20}:{vit:80,str:58});
   assert.ok(rules.cr(c.level,c.stats)>=0);
   if(attacker){
@@ -27,7 +27,13 @@ if(attacker||process.argv.includes('--defender')){
       c.talents[n.id]=(c.talents[n.id]??0)+1;
     }
   }
-  assert.equal(Object.values(c.talents).reduce((a,b)=>a+b,0),rules.y(c.jobLevel));
+  const spent=Object.values(c.talents).reduce((a,b)=>a+b,0);
+  if(c.job==='merchant'){
+    // All 16 nodes of the third merchant tree cap at 49 points in total.
+    assert.equal(spent,49);
+    assert.equal(rules.y(c.jobLevel)-spent,1);
+    assert.ok(defence.every(n=>c.talents[n.id]===n.maxRank));
+  }else assert.equal(spent,rules.y(c.jobLevel));
   writeFileSync(1,JSON.stringify([c]));
   process.exit(0);
 }

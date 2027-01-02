@@ -40,7 +40,7 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
     }[skill];
     const greed=skill==='greed';
     const damageTotal=()=>[...(game.dmgLog.get(skill)??[])].reduce((sum,[,value])=>sum+value,0);
-    let effect=false,earnedCoins=false,pickup=false;
+    let effect=false,earnedCoins=false,pickup=false,stunned=false,healed=false;
     if(skill==='potion_pitcher')game.hp=game.stats.maxHp*.1;
     for(let frame=0;frame<900;frame++){
       if(frame%90===0){
@@ -54,6 +54,7 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       // Media-free worker exercises missing STR animations after relogin.
       if(weapon.casts){
         if(skill==='detecting')effect ||= game.enemies.some(e=>e.markUntil>game.time);
+        if(skill==='estun'&&damageTotal()>0)stunned ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='sandman')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='lokis_veil')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0&&e.blindUntil>game.time);
       }
@@ -72,6 +73,16 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
         }
         if(skill==='greed')pickup ||= game.buffs.get('pickup')?.skill===skill&&game.buffValue('pickup')>0;
         if(buffKeys)effect ||= buffKeys.every(key=>game.buffs.get(key)?.skill===skill&&game.buffValue(key)>0);
+        if(skill==='kaahi'&&effect){
+          // The icon alone does not prove on-hit recovery. Take a small
+          // hit while injured on the cast frame, outside the regen tick.
+          const injured=game.stats.maxHp/2;
+          game.hp=injured;
+          game.god=false;
+          game.hurtPlayer(1,game.enemies.find(e=>!e.dead),true);
+          game.god=true;
+          healed ||= game.hp>injured&&game.hp<=game.stats.maxHp;
+        }
         if(skill==='lullaby')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='divest_weapon')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0);
         if(skill==='potion_pitcher')effect ||= game.hp>hp;
@@ -89,6 +100,8 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       effect=Number.isFinite(damage)&&damage>0;
     }
     if((skill==='steal_coin'||greed)&&!earnedCoins)throw Error('missing on-hit zeny '+skill);
+    if(skill==='kaahi'&&!healed)throw Error('missing Kaahi on-hit recovery');
+    if(skill==='estun'&&!stunned)throw Error('missing Estun stun after damage');
     if(skill==='greed'&&!pickup)throw Error('missing Greed pickup buff');
     if(!(game.time>=14.99)||!effect||!(weapon.casts>0||skill==='auto_counter'))
       throw Error('missing combat effect '+skill+' casts='+weapon.casts);

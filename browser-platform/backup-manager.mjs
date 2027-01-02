@@ -245,6 +245,22 @@ function reviewStats(c,next,label,{drops,uncertain}){
   if(changes.length)drops.push(label+'（'+changes.join('、')+'）');
   if(unknown)uncertain.push(label);
 }
+// Compare saved choices, never renderer fallbacks. Legacy hair 0 is a
+// real stored value. Ignore future fields without rewriting the document.
+function reviewLook(before,after,label,{changed,uncertain}){
+  if(before===undefined&&after===undefined)return;
+  const fields=[['gender','性別'],['hair','髮型'],['hairColor','髮色'],['cloth','服裝染色']];
+  const valid=(key,value)=>key==='gender'?['m','f'].includes(value):
+    Number.isSafeInteger(value)&&value>=0;
+  const differences=[];
+  let incomplete=false;
+  for(const [key,title] of fields){
+    if(!valid(key,before?.[key])||!valid(key,after?.[key]))incomplete=true;
+    else if(before[key]!==after[key])differences.push(title);
+  }
+  if(differences.length)changed.push(label+'（'+differences.join('、')+'）');
+  if(incomplete)uncertain.push(label);
+}
 function reviewProgress(){
   review.textContent='';
   if(!selected||!current)return;
@@ -258,6 +274,7 @@ function reviewProgress(){
   if(existing){
     lines.push('角色數量：目前 '+existing.size+' 人，備份 '+incoming.size+' 人。');
     const missing=[],changed=[],gear=[];
+    const looks={changed:[],uncertain:[]};
     const stats={drops:[],uncertain:[]};
     const growth={lower:[],xp:[],uncertain:[]};
     const specs=[],losses=[],unknown=[];
@@ -268,6 +285,7 @@ function reviewProgress(){
       if(!next){missing.push(label);continue;}
       reviewGrowth(c,next,label,growth);
       reviewStats(c,next,label,stats);
+      reviewLook(c.look,next.look,label,looks);
       const slots=new Set([...Object.keys(c.equipped??{}),...Object.keys(next.equipped??{})]);
       for(const slot of slots){
         if((c.equipped?.[slot]??null)!==(next.equipped?.[slot]??null)){
@@ -291,6 +309,8 @@ function reviewProgress(){
     if(growth.uncertain.length)lines.push('無法完整比對等級或經驗值：'+growth.uncertain.join('、')+'。請先匯出目前存檔。');
     if(stats.drops.length)lines.push('基本素質降低：'+stats.drops.join('、')+'。');
     if(stats.uncertain.length)lines.push('無法完整比對基本素質：'+stats.uncertain.join('、')+'。請先匯出目前存檔。');
+    if(looks.changed.length)lines.push('角色外觀不同：'+looks.changed.join('、')+'。');
+    if(looks.uncertain.length)lines.push('無法完整比對角色外觀：'+looks.uncertain.join('、')+'。請先匯出目前存檔。');
     if(gear.length)lines.push('穿戴配置不同：'+gear.join('、')+'。');
     if(specs.length)lines.push('專精不同：'+specs.join('、')+'。');
     if(losses.length)lines.push('天賦降低或移除：'+losses.join('、')+'。');
