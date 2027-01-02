@@ -38,7 +38,9 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       union:['damage','haste','speed'],kaizel:['kaizel'],kaupe:['kaupe'],
       abracadabra:['damage'] // fixed seed, one outcome
     }[skill];
-    let effect=false,stoleCoins=false;
+    const greed=skill==='greed';
+    const damageTotal=()=>[...(game.dmgLog.get(skill)??[])].reduce((sum,[,value])=>sum+value,0);
+    let effect=false,earnedCoins=false,pickup=false;
     if(skill==='potion_pitcher')game.hp=game.stats.maxHp*.1;
     for(let frame=0;frame<900;frame++){
       if(frame%90===0){
@@ -46,6 +48,7 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
         target.hp=target.maxHp=1e8;
       }
       const hp=game.hp,casts=weapon.casts,zeny=game.zeny;
+      const before=greed?damageTotal():0;
       game.tick(1/60);
       if(!Number.isFinite(game.hp))throw Error('invalid HP '+skill);
       // Media-free worker exercises missing STR animations after relogin.
@@ -54,13 +57,20 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
         if(skill==='sandman')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='lokis_veil')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0&&e.blindUntil>game.time);
       }
+      // Greed schedules its area pulse. Credit only zeny earned on
+      // a damage frame, even when the cast was on an earlier tick.
+      if(greed&&game.kills===0&&weapon.casts&&damageTotal()>before){
+        const gain=game.zeny-zeny;
+        earnedCoins ||= Number.isSafeInteger(gain)&&gain>0;
+      }
       if(weapon.casts>casts){
         // These targets survive the hit. A kill reward must not stand in
-        // for Steal Coin's on-hit income, even when damage is correct.
+        // for on-hit income, even when damage is correct.
         if(skill==='steal_coin'&&game.kills===0){
           const gain=game.zeny-zeny;
-          stoleCoins ||= Number.isSafeInteger(gain)&&gain>0;
+          earnedCoins ||= Number.isSafeInteger(gain)&&gain>0;
         }
+        if(skill==='greed')pickup ||= game.buffs.get('pickup')?.skill===skill&&game.buffValue('pickup')>0;
         if(buffKeys)effect ||= buffKeys.every(key=>game.buffs.get(key)?.skill===skill&&game.buffValue(key)>0);
         if(skill==='lullaby')effect ||= game.enemies.some(e=>e.stunUntil>game.time);
         if(skill==='divest_weapon')effect ||= game.enemies.some(e=>e.weakUntil>game.time&&e.weak>0);
@@ -75,10 +85,11 @@ self.onmessage=({data:{doc,char,job,branch,talent,skill,checkChoiceWith}})=>{
       game.hurtPlayer(1,attacker,true);
       effect=attacker.hp<hp;
     }else if(!buffKeys&&!['lullaby','divest_weapon','potion_pitcher','detecting','sandman','lokis_veil'].includes(skill)){
-      const damage=[...(game.dmgLog.get(skill)??[])].reduce((sum,[,value])=>sum+value,0);
+      const damage=damageTotal();
       effect=Number.isFinite(damage)&&damage>0;
     }
-    if(skill==='steal_coin'&&!stoleCoins)throw Error('missing on-hit zeny');
+    if((skill==='steal_coin'||greed)&&!earnedCoins)throw Error('missing on-hit zeny '+skill);
+    if(skill==='greed'&&!pickup)throw Error('missing Greed pickup buff');
     if(!(game.time>=14.99)||!effect||!(weapon.casts>0||skill==='auto_counter'))
       throw Error('missing combat effect '+skill+' casts='+weapon.casts);
     self.postMessage({ok:true,result:{skill,chosen:weapon.id,verified:true}});

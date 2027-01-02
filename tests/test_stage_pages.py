@@ -104,7 +104,8 @@ class StageTest(unittest.TestCase):
         chunk = self.client / "build/soul_linker-fixture.js"
         chunk.write_text("const o=_1(t,e.gender),s=lV(e.gender,e.hair);"
                          "const i=b=>b?C0(b,0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop];"
-                         "Promise.all([C0(o.json,e.cloth),C0(s.json,e.hairColor),i(a.weapon)])")
+                         "Promise.all([C0(o.json,e.cloth),C0(s.json,e.hairColor),i(a.weapon)]);"
+                         "const result={body:c,head:u,weapon:m,shield:h,cart:p}")
         parts = self.client / "assets/parts"
         parts.mkdir()
         heads = {}
@@ -115,8 +116,26 @@ class StageTest(unittest.TestCase):
             (parts / (name + ".json")).write_text(json.dumps(atlas))
             for filename in atlas.values():
                 (parts / filename).write_bytes(b"fixture")
-        (self.client / "assets/manifest.json").write_text(json.dumps({"characters": {"heads": heads}}))
+        # Storage CI checks out only browser-platform and tests.
+        jobs = [{"id": job} for job in ("swordsman", "mage", "knight", "crusader", "thief")]
+        jobs.append({"id": "rogue", "base": "thief"})
+        catalog = self.root / "talents.json"
+        catalog.write_text(json.dumps({"jobs": jobs}))
+        override = patch.object(stage, "JOB_CATALOG", catalog)
+        override.start()
+        self.addCleanup(override.stop)
+        bodies = {job["id"]: {g: {"json": f"parts/body_{job['id']}_{g}.json"} for g in "mf"}
+                  for job in jobs}
+        (self.client / "assets/manifest.json").write_text(json.dumps(
+            {"characters": {"heads": heads, "bodies": bodies}}))
         return chunk
+
+    def test_wrong_gender_fallback_body_blocks_publication(self):
+        self.add_renderer()
+        manifest = self.client / "assets/manifest.json"
+        manifest.write_text(manifest.read_text().replace("body_thief_f.json", "body_thief_m.json"))
+        with self.assertRaisesRegex(SystemExit, "Unexpected fallback body"):
+            stage.protect_legacy_hair(self.client)
 
     def test_missing_fallback_palette_blocks_publication(self):
         self.add_renderer()

@@ -323,6 +323,36 @@ async function main(){
          throw Error('Requested parts failed to recover');
      });
      mark('missing head and weapon isolated, original appearance restored on retry');
+     // Body fetch rejection must not poison the native atlas cache. Use
+     // distinct jobs here so the earlier head and weapon probes stay cold.
+     await page.evaluate(async()=>{
+       const {d4:render,gA:load}=await import('./build/soul_linker-JI7_ZzFw.js');
+       for(const [job,gender,base] of [['monk','f','acolyte'],['blacksmith','m','merchant'],['ninja','f','swordsman']]){
+         const look=Object.freeze({gender,hair:1,hairColor:0,cloth:1});
+         const gear=Object.freeze({weapon:1501,headTop:2201});
+         const file='parts/body_'+job+'_'+gender+'.json';
+         const original=window.fetch;
+         let partial,failures=0;
+         try{
+           window.fetch=function(url,...args){
+             if(String(url).endsWith('/'+file)){
+               failures++;
+               return Promise.reject(new TypeError('Simulated offline body '+file));
+             }
+             return original.call(window,url,...args);
+           };
+           partial=await render(job,look,gear);
+         }finally{window.fetch=original}
+         if(!failures||partial.body!==await load('parts/body_'+base+'_'+gender+'.json',0)||
+            partial.weapon||partial.shield||partial.headgear.length!==1)
+           throw Error('Unexpected fallback body or layers for '+job);
+         const recovered=await render(job,look,gear);
+         if(recovered.body!==await load(file,1)||recovered.body===partial.body||
+            recovered.head!==partial.head||recovered.headgear[0]!==partial.headgear[0])
+           throw Error('Body or dye did not recover for '+job);
+       }
+     });
+     mark('body fallback by gender and job, original atlas and dye restored on retry');
      if(legacy){
        const look=await page.evaluate(async()=>{
          const {openLocalStore}=await import('./offline-api/local-store.mjs');

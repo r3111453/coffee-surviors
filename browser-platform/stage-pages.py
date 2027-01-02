@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 
+JOB_CATALOG = Path(__file__).resolve().parents[1] / "admin/talents.json"
 DIRS = ("app-icons", "assets", "build", "splash", "offline-api")
 FILES = ("app-manifest.json", "credits.html", "favicon.ico", "legal.html",
          "rules.json", "status.json", "sw.js", "talents.html", "training.css",
@@ -69,6 +70,20 @@ def repair_staged_walls(output):
             print(f"Excluded {stop - start} invalid wall quads from staged {name}")
 
 
+def body_fallbacks(characters):
+    # Use the original promotion tree, including dismounting mounted knights.
+    jobs = json.loads(JOB_CATALOG.read_text(encoding="utf-8"))["jobs"]
+    bases = {job["id"]: job["base"] for job in jobs if job.get("base")}
+    bases.update(knight_peco="knight", crusader_peco="crusader")
+    bodies = characters["bodies"]
+    for job in set(bases.values()) | {"swordsman", "mage"}:
+        for gender in ("m", "f"):
+            expected = f"parts/body_{job}_{gender}.json"
+            if bodies.get(job, {}).get(gender, {}).get("json") != expected:
+                raise SystemExit("Unexpected fallback body path: " + expected)
+    return json.dumps(bases, separators=(",", ":"))
+
+
 def protect_legacy_hair(output):
     """Limit the fallback to rendering. Editors and save validators need the real ID."""
     chunks = list((output / "build").glob("soul_linker-*.js"))
@@ -80,7 +95,9 @@ def protect_legacy_hair(output):
     if source.count(lookup) != 1:
         raise SystemExit("Unexpected character renderer lookup")
     assets = output / "assets"
-    heads = json.loads((assets / "manifest.json").read_text(encoding="utf-8"))["characters"]["heads"]
+    characters = json.loads((assets / "manifest.json").read_text(encoding="utf-8"))["characters"]
+    bases = body_fallbacks(characters)
+    heads = characters["heads"]
     for gender in ("m", "f"):
         name = f"head_1_{gender}"
         part = heads[gender]["1"]
@@ -96,13 +113,21 @@ def protect_legacy_hair(output):
               "s=requestedHead?.json?requestedHead:lV(e.gender,1);")
     # A rejected optional layer must not reject the whole character. Keep
     # the native loader's retry/eviction and never cache a substitute under
-    # the requested ID. The body and fallback head are still required.
+    # the requested ID. Only request one substitute after a body load
+    # failure. Weapon and shield sprites are aligned to the missing body.
+    # Headgear and carts can still use the replacement's anchor points.
+    body = ("C0(o.json,e.cloth).catch(err=>{"
+            "const parent=" + bases + "[t]??(t==='swordsman'?'mage':'swordsman'),"
+            "alt=_1(parent,r);if(!alt?.json||alt.json===o.json)throw err;"
+            "substituted=true;return C0(alt.json,0)}),")
     patches = (
-        (lookup, render),
+        (lookup, "let substituted=false;" + render),
+        ("body:c,head:u,weapon:m,shield:h,cart:p",
+         "body:c,head:u,weapon:substituted?void 0:m,shield:substituted?void 0:h,cart:p"),
         ("i=b=>b?C0(b,0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]",
          "i=b=>b?C0(b,0).catch(()=>void 0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]"),
         ("C0(o.json,e.cloth),C0(s.json,e.hairColor),",
-         "C0(o.json,e.cloth),C0(s.json,e.hairColor).catch(err=>{"
+         body + "C0(s.json,e.hairColor).catch(err=>{"
          "const fallback=lV(e.gender,1);if(fallback.json===s.json)throw err;"
          "return C0(fallback.json,e.hairColor)}),"),
     )
