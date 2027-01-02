@@ -110,12 +110,14 @@ class StageTest(unittest.TestCase):
         parts.mkdir()
         heads = {}
         for gender in ("m", "f"):
-            name = "head_1_" + gender
-            heads[gender] = {"1": {"json": "parts/" + name + ".json"}}
-            atlas = {"image": name + ".png", "palette": name + ".pal.png"}
-            (parts / (name + ".json")).write_text(json.dumps(atlas))
-            for filename in atlas.values():
-                (parts / filename).write_bytes(b"fixture")
+            heads[gender] = {}
+            for style in ("1", "2"):
+                name = f"head_{style}_{gender}"
+                heads[gender][style] = {"json": "parts/" + name + ".json"}
+                atlas = {"image": name + ".png", "palette": name + ".pal.png"}
+                (parts / (name + ".json")).write_text(json.dumps(atlas))
+                for filename in atlas.values():
+                    (parts / filename).write_bytes(b"fixture")
         # Storage CI checks out only browser-platform and tests.
         jobs = [{"id": job} for job in ("swordsman", "mage", "knight", "crusader", "thief")]
         jobs.append({"id": "rogue", "base": "thief"})
@@ -141,6 +143,12 @@ class StageTest(unittest.TestCase):
         self.add_renderer()
         (self.client / "assets/parts/head_1_m.pal.png").unlink()
         with self.assertRaisesRegex(SystemExit, "Missing fallback"):
+            stage.protect_legacy_hair(self.client)
+
+    def test_missing_second_head_blocks_publication(self):
+        self.add_renderer()
+        (self.client / "assets/parts/head_2_f.png").unlink()
+        with self.assertRaisesRegex(SystemExit, "Missing fallback head asset"):
             stage.protect_legacy_hair(self.client)
 
     def test_changed_equipment_loader_blocks_publication(self):

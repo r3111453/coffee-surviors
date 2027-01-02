@@ -171,6 +171,40 @@ async function main(){
    });
    page.on('pageerror',error=>{if(report.errors.length<10)report.errors.push(error.name+': '+String(error.message).slice(0,180));});
    await page.goto(origin+prefix+'qa-seed.html');
+   // Exercise cold caches before town has a chance to preload either
+   // default. Drop the promoted body, its parent and head 1 together.
+   if(full&&!story&&!talent&&!legacy){
+     await page.evaluate(async()=>{
+       const {d4:render,gA:load,cL:assets}=await import('./build/soul_linker-JI7_ZzFw.js');
+       assets.manifest=await (await fetch('./assets/manifest.json')).json();
+       for(const [job,parent,gender,hair] of [['alchemist','merchant','f',1],['knight','swordsman','m',99999]]){
+         const look=Object.freeze({gender,hair,hairColor:1,cloth:1});
+         const body=id=>'parts/body_'+id+'_'+gender+'.json';
+         const head=id=>'parts/head_'+id+'_'+gender+'.json';
+         const missing=[body(job),body(parent),head(1)];
+         const attempts=[];
+         const original=window.fetch;
+         let result;
+         try{
+           window.fetch=function(url,...args){
+             const part=missing.find(path=>String(url).endsWith('/'+path));
+             if(!part)return original.call(window,url,...args);
+             attempts.push(part);
+             return Promise.reject(new TypeError('Unavailable '+part));
+           };
+           result=await render(job,look);
+         }finally{window.fetch=original}
+         if(attempts.length!==3||new Set(attempts).size!==3||
+            result.head!==await load(head(2),1)||
+            result.body!==await load(body(parent==='swordsman'?'mage':'swordsman'),0))
+           throw Error('Unexpected substitute or duplicate fetch for '+job);
+         const recovered=await render(job,look);
+         if(recovered.head!==await load(head(1),1)||recovered.body!==await load(body(job),1))
+           throw Error('Appearance failed to recover for '+job);
+       }
+     });
+     mark('simultaneous head, body and parent outage and recovery');
+   }
    // Use a disposable local profile, initialized through the actual bootstrap.
    const ending=story?await require('./story-ending.cjs').prepare(page,root,story):null;
    const fixture=talent?.fixture??ending?.fixture??(legacy?JSON.parse(fs.readFileSync(path.join(__dirname,'../var/story-fixtures.json')))

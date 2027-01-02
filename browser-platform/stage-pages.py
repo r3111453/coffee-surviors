@@ -98,10 +98,10 @@ def protect_legacy_hair(output):
     characters = json.loads((assets / "manifest.json").read_text(encoding="utf-8"))["characters"]
     bases = body_fallbacks(characters)
     heads = characters["heads"]
-    for gender in ("m", "f"):
-        name = f"head_1_{gender}"
-        part = heads[gender]["1"]
-        if part["json"] != f"parts/{name}.json":
+    for gender, style in (("m", "1"), ("f", "1"), ("m", "2"), ("f", "2")):
+        name = f"head_{style}_{gender}"
+        part = heads[gender].get(style, {})
+        if part.get("json") != f"parts/{name}.json":
             raise SystemExit("Unexpected fallback head path")
         atlas = json.loads((assets / part["json"]).read_text(encoding="utf-8"))
         for key, suffix in (("image", ".png"), ("palette", ".pal.png")):
@@ -113,13 +113,19 @@ def protect_legacy_hair(output):
               "s=requestedHead?.json?requestedHead:lV(e.gender,1);")
     # A rejected optional layer must not reject the whole character. Keep
     # the native loader's retry/eviction and never cache a substitute under
-    # the requested ID. Only request one substitute after a body load
-    # failure. Weapon and shield sprites are aligned to the missing body.
-    # Headgear and carts can still use the replacement's anchor points.
-    body = ("C0(o.json,e.cloth).catch(err=>{"
-            "const parent=" + bases + "[t]??(t==='swordsman'?'mage':'swordsman'),"
-            "alt=_1(parent,r);if(!alt?.json||alt.json===o.json)throw err;"
-            "substituted=true;return C0(alt.json,0)}),")
+    # the requested ID. Try at most two distinct alternatives, only on
+    # failure. A knight's parent is already the usual starter substitute.
+    # Weapon and shield layers require the original body alignment.
+    body = ("C0(o.json,e.cloth).catch(async err=>{"
+            "const parent=" + bases + "[t]??(t==='swordsman'?'mage':'swordsman');"
+            "substituted=true;"
+            "for(const job of [parent,parent==='swordsman'?'mage':'swordsman']){"
+            "const alt=_1(job,r);if(!alt?.json||alt.json===o.json)continue;"
+            "try{return await C0(alt.json,0)}catch(failure){err=failure}}throw err}),")
+    head = ("C0(s.json,e.hairColor).catch(async err=>{"
+            "for(const style of [1,2]){const alt=lV(r,style);"
+            "if(!alt?.json||alt.json===s.json)continue;"
+            "try{return await C0(alt.json,e.hairColor)}catch(failure){err=failure}}throw err}),")
     patches = (
         (lookup, "let substituted=false;" + render),
         ("body:c,head:u,weapon:m,shield:h,cart:p",
@@ -127,9 +133,7 @@ def protect_legacy_hair(output):
         ("i=b=>b?C0(b,0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]",
          "i=b=>b?C0(b,0).catch(()=>void 0):Promise.resolve(void 0),l=[a.headLow,a.headMid,a.headTop]"),
         ("C0(o.json,e.cloth),C0(s.json,e.hairColor),",
-         body + "C0(s.json,e.hairColor).catch(err=>{"
-         "const fallback=lV(e.gender,1);if(fallback.json===s.json)throw err;"
-         "return C0(fallback.json,e.hairColor)}),"),
+         body + head),
     )
     for original, replacement in patches:
         if source.count(original) != 1:
