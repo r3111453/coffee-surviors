@@ -25,7 +25,7 @@ async function pickCard(page,timeout,level=false){
       const g=storyTest.game();
       const live=nodes.filter(n=>typeof n.onclick==='function');
       const names=live.map(n=>n.querySelector('.pk-name').textContent);
-      for(const id of ['signum_crucis','holy_light','heal','ruwach','decrease_agi','aqua_benedicta','blessing']){
+      for(const id of ['heal','signum_crucis','holy_light','ruwach','decrease_agi','aqua_benedicta','blessing']){
         const pos=names.indexOf(g.skillDef(id).name);
         if(pos>=0)return {names,id,index:Number(live[pos].dataset.i)};
       }
@@ -176,7 +176,9 @@ exports.prepare=async(page,root,stage)=>{
   const title=dancer?'舞孃':entry.name;
   const icon=dancer?'job_dancer':entry.icon;
   const sockets=process.argv.includes('--story-sockets');
-  const swap=sockets||process.argv.includes('--story-equip');
+  const staff=process.argv.includes('--story-staff');
+  if(staff)assert.ok(!sockets&&process.argv.includes('--holy-defence')&&['priest','monk'].includes(job));
+  const swap=staff||sockets||process.argv.includes('--story-equip');
   const weapon='castle-spare';
   let opening,spare;
   if(swap){
@@ -184,12 +186,20 @@ exports.prepare=async(page,root,stage)=>{
     const account=JSON.parse(fixture.before['account.v1']);
     const [c]=JSON.parse(fixture.before['characters.v1']);
     const starter=account.inventory.find(x=>x.uid===c.equipped.weapon);
-    assert.equal(starter.itemId,1101);
+    assert.equal(starter.itemId,staff?1501:1101);
     // Weapon 1104 at quality 2 has two card slots. Tier 3 adds
     // one jewel. Use distinct weapon cards to detect slot reordering.
     spare={...starter,uid:weapon,refine:3};
+    // Equip the acolyte Wisdom Rod in this synthetic profile before
+    // opening the journal so both settlement and relogin must preserve it.
+    if(staff)Object.assign(spare,{itemId:1607,tier:1,quality:2,ilvl:15,cards:[null,null],
+      affixes:[{stat:'int',value:1},{stat:'cd',value:0.01}]});
     if(sockets)Object.assign(spare,{itemId:1104,tier:3,quality:2,ilvl:70,
       cards:[4019,4017],jewels:['g.str.2'],affixes:[{stat:'dex',value:2}]});
+    if(staff){
+      c.equipped.weapon=weapon;
+      fixture.before['characters.v1']=JSON.stringify([c]);
+    }
     account.inventory.push(spare);
     fixture.before['account.v1']=JSON.stringify(account);
   }
@@ -277,7 +287,7 @@ exports.prepare=async(page,root,stage)=>{
   `;
   await page.route('**/build/'+file+'*',route=>route.fulfill({contentType:'text/javascript',body:code}));
   return {fixture:fixture.before,play:async()=>{
-    if(swap){
+    if(swap&&!staff){
       await page.locator('#btn-play').click();
       await page.locator('body.in-lobby').waitFor({state:'attached',timeout:35000});
       await page.locator('#loading').waitFor({state:'hidden',timeout:35000});

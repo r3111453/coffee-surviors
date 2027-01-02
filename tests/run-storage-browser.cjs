@@ -271,8 +271,9 @@ async function backupManagerTest(browser,origin){
       spec:0,talents:{'swordsman.0.sword_mastery':3,'knight.0.s1':1}},
       {id:'b',name:'乙',job:'wizard',level:85,jobLevel:40}];
     const gear=[{uid:'blade',itemId:1101,refine:7,quality:2,tier:3,ilvl:70,
-      cards:[4001,4001],jewels:['g.dmg.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
-    const stacks={cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
+      cards:[4001,4001],jewels:['g.int.0'],affixes:[{stat:'dex',value:2.25},{stat:'skill',skill:'bash',value:.1}]},{uid:'spare',itemId:1101},{uid:'shield',itemId:2101,refine:3}];
+    const jewelsInBag={'g.int.0':3,'g.str.2':1,'g.str.1':0,'r.bash.3':1,'y.bash.reach.2':2};
+    const stacks={jewels:jewelsInBag,cards:{4001:3,4017:1,4019:0},materials:{984:10,985:2,1010:1,1011:4}};
     const pets={poring:{intimacy:850,acc:true,extension:{keep:9}},lunatic:{intimacy:250},drops:{intimacy:0}};
     const history={runs:125,wins:50,totalKills:900,maxLevel:99,maxJobLevel:50,
       stages:['prontera','prt_castle'],jobs:['mage','merchant'],promotions:['alchemist'],
@@ -332,6 +333,20 @@ async function backupManagerTest(browser,origin){
       return review.textContent();
     };
     const compareStacks=changes=>compareAccount({kafra:250,inventory:gear,...stacks,...changes});
+    // The socketed g.int.0 remains untouched. An extra lower quality
+    // jewel cannot make up for a missing higher quality one in storage.
+    const jewelSwap=await compareStacks({jewels:{...jewelsInBag,'g.int.0':2,'g.str.2':undefined,'g.str.1':2}});
+    assert.ok(jewelSwap.includes('倉庫寶石減少：2 種（普通智力 3 → 2、稀有力量 1 → 0）。'),jewelSwap);
+    assert.doesNotMatch(jewelSwap,/寶石不同|插卡|穿戴/);
+    const skillSwap=await compareStacks({jewels:{...jewelsInBag,'y.bash.reach.2':1,'r.bash.3':0,'r.bash.4':2}});
+    assert.match(skillSwap,/倉庫寶石減少：2 種（#r\.bash\.3 1 → 0、#y\.bash\.reach\.2 2 → 1）/);
+    assert.match(await compareStacks({jewels:undefined}),/倉庫寶石減少：4 種（[^）]+…）/);
+    assert.doesNotMatch(await compareStacks({jewels:{...jewelsInBag,'g.str.2':2,'g.int.0':3}}),/寶石/);
+    for(const jewels of [null,[],{'g.str.2':-1},{'g.int.0':'1'}])
+      assert.match(await compareStacks({jewels}),/無法完整比對倉庫寶石/);
+    assert.deepEqual((await readDownload('#export-current')).doc,original);
+    assert.deepEqual(await readDownload('#export-previous'),priorHistoryBackup);
+    checked('loose jewel losses by stat and quality, independent of sockets, without writes');
     const shifted=await compareStacks({cards:{4001:2,4019:2},materials:{984:11,985:1,1010:1,1011:4}});
     assert.ok(shifted.includes('倉庫卡片減少：2 種（#4001 3 → 2、#4017 1 → 0）。'));
     assert.ok(shifted.includes('倉庫材料減少：1 種（#985 2 → 1）。'));
@@ -376,13 +391,13 @@ async function backupManagerTest(browser,origin){
     assert.deepEqual((await readDownload('#export-current')).doc,original);
     assert.deepEqual(await readDownload('#export-previous'),priorHistoryBackup);
     checked('gear progression compared per UID despite compensating gains, legacy and incomplete fields without writes');
-    const socketChanges=await changedGear({...gear[0],cards:[4001],jewels:['g.dmg.1'],
+    const socketChanges=await changedGear({...gear[0],cards:[4001],jewels:['g.int.1'],
       affixes:[gear[0].affixes[0],{stat:'skill',skill:'firebolt',value:.1}]});
     for(const label of ['插卡','寶石','附加屬性'])assert.ok(socketChanges.includes(label+'不同：1 件。'),label);
     assert.doesNotMatch(socketChanges,/缺少|精煉|穿戴/);
     const stripped=await changedGear({uid:'blade',itemId:1101,refine:7});
     assert.match(stripped,/插卡不同：[\s\S]*寶石不同：[\s\S]*附加屬性不同：/);
-    const equivalent=await compareAccount({kafra:250,inventory:[{...gear[1],cards:[],jewels:[],affixes:[]},
+    const equivalent=await compareAccount({...stacks,kafra:250,inventory:[{...gear[1],cards:[],jewels:[],affixes:[]},
       {...gear[0],affixes:[{value:2.25,stat:'dex'},gear[0].affixes[1]]},gear[2]]});
     assert.doesNotMatch(equivalent,/插卡|寶石|附加屬性|無法比對/);
     assert.match(await changedGear({...gear[0],cards:{unknown:1}}),/無法完整比對/);

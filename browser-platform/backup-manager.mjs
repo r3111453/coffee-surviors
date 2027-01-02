@@ -82,10 +82,21 @@ function gearDetailKey(item,field){
   }
   return JSON.stringify(rows);
 }
-// Loose cards and materials are account stacks, independent of equipment.
+// Use the full native jewel key for comparison, including quality and
+// skill utility. Unknown formats still count but never echo arbitrary keys.
+function jewelLabel(id){
+  if(id.length>48||!/^(?:[gob]\.[A-Za-z]+|r\.[\w-]+|y\.[\w-]+\.[\w-]+)\.[0-4]$/.test(id))return '';
+  const [color,stat]=id.split('.');
+  const names={'g.str':'力量','g.agi':'敏捷','g.vit':'體力','g.int':'智力','g.dex':'靈巧','g.luk':'幸運',
+    'o.crit':'暴擊','o.cd':'冷卻','o.area':'範圍','o.critDmg':'暴擊傷害','b.hp':'生命','b.regen':'生命恢復','b.dr':'減傷'};
+  const name=names[color+'.'+stat];
+  const quality=['普通','優良','稀有','史詩','傳說'][id.slice(-1)];
+  return name?quality+name:'#'+id;
+}
+// Loose cards, jewels and materials are account stacks, independent of equipment.
 // A gain in one stack must never hide a loss in another. Bound the preview
-// even for large imports and only display numeric catalog IDs.
-function reviewStacks(lines,label,before={},after={}){
+// even for large imports and only display bounded catalog labels.
+function reviewStacks(lines,label,before={},after={},describe=id=>/^[0-9]{1,12}$/.test(id)?'#'+id:''){
   const valid=bag=>bag&&typeof bag==='object'&&!Array.isArray(bag)&&
     Object.keys(bag).every(id=>Number.isSafeInteger(bag[id])&&bag[id]>=0);
   if(!valid(before)||!valid(after)){
@@ -98,8 +109,10 @@ function reviewStacks(lines,label,before={},after={}){
     const next=Object.hasOwn(after,id)?after[id]:0;
     if(next>=before[id])continue;
     losses++;
-    if(examples.length<3&&/^[0-9]{1,12}$/.test(id))
-      examples.push('#'+id+' '+before[id]+' → '+next);
+    if(examples.length<3){
+      const name=describe(id);
+      if(name)examples.push(name+' '+before[id]+' → '+next);
+    }
   }
   if(!losses)return;
   const detail=examples.length?'（'+examples.join('、')+(losses>examples.length?'…':'')+'）':'';
@@ -125,6 +138,7 @@ function reviewAccount(lines){
   }
   reviewStacks(lines,'倉庫卡片',before?.cards,after.cards);
   reviewStacks(lines,'倉庫材料',before?.materials,after.materials);
+  reviewStacks(lines,'倉庫寶石',before?.jewels,after.jewels,jewelLabel);
   if(!before?.inventory?.length)return;
   if(!Object.hasOwn(after,'inventory')){
     lines.push('注意：備份缺少物品清單。');

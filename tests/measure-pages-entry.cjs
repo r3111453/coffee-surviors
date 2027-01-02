@@ -55,7 +55,7 @@ async function main(){
         const manager=await moduleResponse.text();
         assert.equal(manager,fs.readFileSync(path.join(__dirname,'../browser-platform/backup-manager.mjs'),'utf8'),
           'Offline backup module differs from the source under test');
-        for(const label of ['裝備品質降低','裝備階級降低','物品等級降低','無法完整比對裝備成長','角色外觀不同','無法完整比對角色外觀','基本素質降低','無法完整比對基本素質','同級經驗值降低','無法完整比對等級或經驗值','缺少寵物','失去寵物飾品','缺少通關紀錄','缺少 MVP 擊敗紀錄','專精不同','天賦降低或移除','精煉等級降低','插卡','寶石','附加屬性'])assert.ok(manager.includes(label),label);
+        for(const label of ['倉庫寶石','裝備品質降低','裝備階級降低','物品等級降低','無法完整比對裝備成長','角色外觀不同','無法完整比對角色外觀','基本素質降低','無法完整比對基本素質','同級經驗值降低','無法完整比對等級或經驗值','缺少寵物','失去寵物飾品','缺少通關紀錄','缺少 MVP 擊敗紀錄','專精不同','天賦降低或移除','精煉等級降低','插卡','寶石','附加屬性'])assert.ok(manager.includes(label),label);
         await page.waitForSelector('#progress-review',{state:'attached'});
       }
       if(backup||mode==='offline')assert.equal(bytes,0);
