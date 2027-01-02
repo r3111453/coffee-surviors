@@ -1217,3 +1217,37 @@ test('bulk audit reuses the scoped prefix and accepts existing v1 content keys',
   entries.shift();
   assert.match((await audit()).error,/Incomplete cache: assets\/0$/);
 });
+
+for(const scenario of ['valid','stale','partial','unavailable']){
+  test('replacement probes local media twins before transferring bytes: '+scenario,async()=>{
+    const scope='https://example.test/coffee-surviors/',body='next map';
+    const item={hash:createHash('sha256').update(body).digest('hex'),type:'text/plain'};
+    const marker=scope+'__coffee_cache__/full-download-v1';
+    const entries=new Map([[marker,new Response('1')]]),handlers={},calls=[];
+    const cache={
+      async keys(){return [...entries.keys()].map(url=>({url}));},
+      async match(url){return entries.get(url)?.clone();},
+      async put(url,response){entries.set(url,response);}
+    };
+    vm.runInNewContext(source,{
+      self:{registration:{scope,active:{}},serviceWorker:{},addEventListener(type,fn){handlers[type]=fn;}},
+      FILES:{'assets/map':item,'assets/twin':item},URL,Response,crypto,caches:{open:async()=>cache},
+      async fetch(url,{cache,mode}){
+        const name=url.href.slice(scope.length);
+        calls.push([name,cache]);
+        if(cache==='only-if-cached'){
+          assert.equal(mode,'same-origin');
+          if(name==='assets/map'||scenario==='unavailable')throw TypeError('miss');
+          return new Response(scenario==='stale'?'old':body,{status:scenario==='partial'?206:200});
+        }
+        return new Response(body);
+      }
+    });
+    await new Promise(resolve=>handlers.install({waitUntil:resolve}));
+    const expected=[['assets/map','only-if-cached'],['assets/twin','only-if-cached']];
+    if(scenario!=='valid')expected.push(['assets/map','no-store']);
+    assert.deepEqual(calls,expected);
+    assert.equal(entries.size,2);
+    assert.equal(await entries.get(scope+'__coffee_cache__/'+item.hash+'/text%2Fplain').text(),body);
+  });
+}

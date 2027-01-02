@@ -574,8 +574,40 @@ async function main(){
     },sharedKey),'shared');
     assert.deepEqual(await profile(recovered,'read'),old);
     await partialLoss.close();
-    // Only a different path for the same old media was loaded before control.
+    // The next release has two URLs for a map already in the HTTP cache.
+    // Its primary URL is broken. Stage from the twin without touching the host.
     const c=stage(tmp,'C');
+    {
+      const context=await browser.newContext();
+      site=a;
+      const player=await context.newPage();
+      await player.goto(url);
+      await player.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      assert.deepEqual(await profile(player,'seed'),old);
+      await player.locator('#coffee-offline-panel button').first().click();
+      await player.getByText(/完整下載完成/).waitFor();
+      const watcher=await context.newPage();
+      await watcher.goto(new URL('/observer',url).href);
+      site=c;
+      assert.equal(await watcher.evaluate(async path=>(await fetch(path)).text(),scope+'assets/twin.txt'),'map-C');
+      corrupt='assets/map.txt';
+      assetRequests.length=0;
+      assert.equal(await update(player),'installed');
+      assert.deepEqual(assetRequests,[]);
+      await context.setOffline(true);
+      assert.equal(await map(player),'map-A');
+      assert.deepEqual(await profile(player,'read'),old);
+      await drain(player,watcher);
+      const nextPlayer=await context.newPage();
+      await nextPlayer.goto(url);
+      assert.equal(await version(nextPlayer),'C');
+      assert.equal(await map(nextPlayer),'map-C');
+      assert.deepEqual(await profile(nextPlayer,'read'),old);
+      await context.close();
+      corrupt='';
+      console.log('Passed full-mode staging from a local twin with zero media requests');
+    }
+    // Only a different path for the same old media was loaded before control.
     for(const mode of ['offline','online','download']){
       const aliases=await browser.newContext();
       site=c;

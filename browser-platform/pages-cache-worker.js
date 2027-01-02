@@ -164,11 +164,15 @@ async function loadFile(path,probeHTTP,bulkCache,task){
  // Once a replacement is known, the host may no longer serve this tab's
  // version. Try pre-control HTTP copies before downloading different bytes.
  // Include manual downloads by this same active worker: they can share
- // a pending read with gameplay. Never probe ahead for a replacement worker.
+ // a pending read with gameplay. Replacement installs and waiting downloads
+ // can also have matching pre-control media under a different manifest URL.
+ // Only probe locally here. Keep their network requests out of the HTTP cache.
  let aliases;
  const active=self.registration.active;
- if(!response&&probeHTTP&&active&&active===self.serviceWorker&&
-    (self.registration.installing||self.registration.waiting)&&lazy(path)){
+ const staging=bulkCache&&active&&active!==self.serviceWorker;
+ const updating=active&&active===self.serviceWorker&&
+    (self.registration.installing||self.registration.waiting);
+ if(!response&&probeHTTP&&(staging||updating)&&lazy(path)){
   aliases=mediaAliases(path);
   response=await localAlias(path,orderedAliases(aliases,task));
  }
@@ -176,7 +180,6 @@ async function loadFile(path,probeHTTP,bulkCache,task){
   // A replacement worker shares HTTP URLs with the active game. Keep
   // its last HTTP copy intact even if a hash entry was evicted. Store
   // new files only under its verified content key until activation.
-  const staging=bulkCache&&active&&active!==self.serviceWorker;
   if(staging)task.replacement=true;
   try{response=await verifiedResponse(url,path,{cache:staging?'no-store':'no-cache'},task);}
   catch(error){
